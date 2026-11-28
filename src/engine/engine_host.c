@@ -25,14 +25,41 @@ static int model_equal(const XhEngineModel *a, const XhEngineModel *b) {
         a->scalar_bits == b->scalar_bits && a->word_bytes == b->word_bytes &&
         a->little_endian == b->little_endian && a->stack_alignment == b->stack_alignment;
 }
+static int width_ok(uint32_t n) { return n == 1 || n == 2 || n == 4 || n == 8; }
 XhEngineStatus xh_engine_desc_validate(const XhEngineDesc *d) {
-    if (!d || d->struct_size != sizeof(*d)) return XH_ENGINE_INVALID;
-    if (d->api_version != XH_ENGINE_API_VERSION ||
-        d->ir_version != XH_ENGINE_IR_VERSION || !model_ok(&d->model))
+    uint32_t n, k;
+    if (!d) return XH_ENGINE_INVALID;
+    /* Read only the common prefix before rejecting an old binary descriptor. */
+    if (d->api_version != XH_ENGINE_API_VERSION) return XH_ENGINE_UNSUPPORTED;
+    if (d->struct_size != sizeof(*d)) return XH_ENGINE_INVALID;
+    if (d->ir_version != XH_ENGINE_IR_VERSION || !model_ok(&d->model))
         return XH_ENGINE_UNSUPPORTED;
     if (!d->engine_id || !name_ok(d->name) || !d->open ||
         !d->compile_function || !d->finalize || !d->close)
         return XH_ENGINE_INVALID;
+    if (!d->cpu_count || d->cpu_count > XH_ENGINE_MAX_CPUS || !d->cpus ||
+        d->format.relocation_count > XH_ENGINE_MAX_RELOC_KINDS ||
+        (d->format.relocation_count && !d->format.relocations)) return XH_ENGINE_INVALID;
+    if (d->format.kind != XH_ENGINE_FORMAT_RAW &&
+        d->format.kind != XH_ENGINE_FORMAT_ELF32_RELA) return XH_ENGINE_UNSUPPORTED;
+    if (d->format.object_class != XH_ENGINE_CLASS32 ||
+        d->format.endian != XH_ENGINE_ENDIAN_LITTLE) return XH_ENGINE_UNSUPPORTED;
+    if (!d->format.machine) return XH_ENGINE_INVALID;
+    for (n = 0; n < d->cpu_count; ++n) {
+        if (!name_ok(d->cpus[n].cpu_id)) return XH_ENGINE_INVALID;
+        if (!model_ok(&d->cpus[n].model) ||
+            !model_equal(&d->cpus[n].model, &d->model)) return XH_ENGINE_UNSUPPORTED;
+        for (k = 0; k < n; ++k)
+            if (same_name(d->cpus[n].cpu_id, d->cpus[k].cpu_id)) return XH_ENGINE_DUPLICATE;
+    }
+    for (n = 0; n < d->format.relocation_count; ++n) {
+        const XhEngineRelocKind *r = &d->format.relocations[n];
+        if (!r->kind_id || !width_ok(r->width) ||
+            (d->format.kind == XH_ENGINE_FORMAT_ELF32_RELA && r->object_type > 255))
+            return XH_ENGINE_INVALID;
+        for (k = 0; k < n; ++k)
+            if (r->kind_id == d->format.relocations[k].kind_id) return XH_ENGINE_DUPLICATE;
+    }
     /* Capability masks may advertise extensions unknown to this host; only
      * requirements of a validated module are tested against these masks. */
     return XH_ENGINE_OK;
@@ -74,9 +101,10 @@ const XhEngineDesc *xh_engine_find_name(const XhEngineRegistry *r, const char *n
     return NULL;
 }
 
-typedef struct Section { uint32_t id, size; } Section;
+typedef struct Section { uint32_t id, size, type; } Section;
 typedef struct Guard {
     const XhEngineSink *sink;
+    const XhEngineFormat *format;
     XhEngineLimits limits;
     uint32_t failed, sections, symbols, relocs, extents, bytes;
     Section section[XH_ENGINE_MAX_SECTIONS];
@@ -99,24 +127,32 @@ static int within(const Section *s, uint32_t offset, uint32_t size) {
 static int emit_guard(void *user, const XhEngineEvent *e) {
     Guard *g = (Guard *)user;
     const Section *s;
+    uint32_t n;
+    const XhEngineRelocKind *reloc = NULL;
     int valid = 0;
     if (g->failed) return -1;
     if (!e) { g->failed = 1; return -1; }
     switch (e->kind) {
     case XH_ENGINE_SECTION:
         valid = e->as.section.id && name_ok(e->as.section.name) &&
-            power2(e->as.section.alignment) && !section_find(g, e->as.section.id) &&
+            power2(e->as.section.alignment) && e->as.section.alignment <= XH_ENGINE_MAX_ALIGNMENT &&
+            (e->as.section.type == XH_ENGINE_SECTION_PROGBITS ||
+             e->as.section.type == XH_ENGINE_SECTION_NOBITS) &&
+            !(e->as.section.flags & ~(XH_ENGINE_SECTION_ALLOC | XH_ENGINE_SECTION_WRITE | XH_ENGINE_SECTION_EXEC)) &&
+            !section_find(g, e->as.section.id) &&
             g->sections < g->limits.sections &&
             e->as.section.size <= g->limits.bytes - g->extents;
         if (valid) {
             g->section[g->sections].id = e->as.section.id;
+            g->section[g->sections].type = e->as.section.type;
             g->section[g->sections++].size = e->as.section.size;
             g->extents += e->as.section.size;
         }
         break;
     case XH_ENGINE_BYTES:
         s = section_find(g, e->as.bytes.section_id);
-        valid = within(s, e->as.bytes.offset, e->as.bytes.size) &&
+        valid = s && s->type == XH_ENGINE_SECTION_PROGBITS &&
+            within(s, e->as.bytes.offset, e->as.bytes.size) &&
             (!e->as.bytes.size || e->as.bytes.data) &&
             e->as.bytes.size <= g->limits.bytes - g->bytes;
         if (valid) g->bytes += e->as.bytes.size;
@@ -125,15 +161,21 @@ static int emit_guard(void *user, const XhEngineEvent *e) {
         s = section_find(g, e->as.symbol.section_id);
         valid = e->as.symbol.id && !symbol_find(g, e->as.symbol.id) &&
             g->symbols < g->limits.symbols && name_ok(e->as.symbol.name) &&
+            e->as.symbol.binding <= XH_ENGINE_BIND_WEAK &&
+            e->as.symbol.visibility <= XH_ENGINE_VIS_HIDDEN &&
+            e->as.symbol.type <= XH_ENGINE_SYMBOL_FUNC &&
+            (e->as.symbol.section_id || e->as.symbol.binding != XH_ENGINE_BIND_LOCAL) &&
             (e->as.symbol.section_id ? within(s, e->as.symbol.offset, e->as.symbol.size) :
                 (!e->as.symbol.offset && !e->as.symbol.size));
         if (valid) g->symbol[g->symbols++] = e->as.symbol.id;
         break;
     case XH_ENGINE_RELOC:
         s = section_find(g, e->as.reloc.section_id);
-        valid = e->as.reloc.symbol_id && e->as.reloc.kind &&
-            (e->as.reloc.width == 1 || e->as.reloc.width == 2 ||
-             e->as.reloc.width == 4 || e->as.reloc.width == 8) &&
+        for (n = 0; n < g->format->relocation_count; ++n)
+            if (g->format->relocations[n].kind_id == e->as.reloc.kind)
+                reloc = &g->format->relocations[n];
+        valid = s && s->type == XH_ENGINE_SECTION_PROGBITS &&
+            e->as.reloc.symbol_id && reloc && e->as.reloc.width == reloc->width &&
             within(s, e->as.reloc.offset, e->as.reloc.width) &&
             g->relocs < g->limits.relocations;
         if (valid) g->reference[g->relocs++] = e->as.reloc.symbol_id;
@@ -178,13 +220,18 @@ XhEngineStatus xh_engine_compile(const XhEngineDesc *d, const XhEngineConfig *c,
     void *ctx = NULL;
     uint32_t n;
     if (status != XH_ENGINE_OK) return status;
-    if (!c || c->struct_size != sizeof(*c)) return XH_ENGINE_INVALID;
-    if (c->api_version != XH_ENGINE_API_VERSION || !model_ok(&c->target_model) ||
+    if (!c) return XH_ENGINE_INVALID;
+    if (c->api_version != XH_ENGINE_API_VERSION) return XH_ENGINE_UNSUPPORTED;
+    if (c->struct_size != sizeof(*c)) return XH_ENGINE_INVALID;
+    if (!model_ok(&c->target_model) ||
         !model_equal(&c->target_model, &d->model) || c->output_profile != XH_ENGINE_OUTPUT_OBJECT ||
         !(d->output_profiles & XH_ENGINE_BIT(c->output_profile))) return XH_ENGINE_UNSUPPORTED;
     if (!name_ok(c->cpu_id) || !c->services.alloc || !c->services.free || !c->services.diag ||
         !c->sink.begin || !c->sink.emit || !c->sink.commit || !c->sink.abort)
         return XH_ENGINE_INVALID;
+    for (n = 0; n < d->cpu_count; ++n)
+        if (same_name(c->cpu_id, d->cpus[n].cpu_id)) break;
+    if (n == d->cpu_count) return XH_ENGINE_UNSUPPORTED;
     g.limits.sections = c->limits.sections ? c->limits.sections : XH_ENGINE_MAX_SECTIONS;
     g.limits.symbols = c->limits.symbols ? c->limits.symbols : XH_ENGINE_MAX_SYMBOLS;
     g.limits.relocations = c->limits.relocations ? c->limits.relocations : XH_ENGINE_MAX_RELOCS;
@@ -195,13 +242,14 @@ XhEngineStatus xh_engine_compile(const XhEngineDesc *d, const XhEngineConfig *c,
     status = preflight(d, m);
     if (status != XH_ENGINE_OK) return status;
     g.sink = &c->sink;
+    g.format = &d->format;
     guarded = *c;
     guarded.sink.user = &g; guarded.sink.emit = emit_guard;
     guarded.sink.begin = NULL; guarded.sink.commit = NULL; guarded.sink.abort = NULL;
     status = XH_ENGINE_SINK_FAILED;
     if (c->sink.begin(c->sink.user) != 0) goto failed;
     status = XH_ENGINE_FAILED;
-    if (d->open(&guarded, &ctx) != 0 || !ctx) goto failed;
+    if (d->open(d, &guarded, &ctx) != 0 || !ctx) goto failed;
     if (g.failed) { status = XH_ENGINE_SINK_FAILED; goto failed; }
     for (n = 0; n < m->function_count; ++n) {
         if (m->functions[n].flags & XH_ENGINE_IR_FUNCTION_IMPORT) continue;

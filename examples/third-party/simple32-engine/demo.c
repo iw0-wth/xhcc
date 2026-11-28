@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #define REQUIRE(x) do { if(!(x)){fprintf(stderr,"simple32 check failed line %d: %s\n",__LINE__,#x);exit(1);} } while(0)
-typedef struct {uint32_t id,offset,size,defined;char name[65];} Sym;
+typedef struct {uint32_t id,offset,size,defined,binding,visibility,type,origin;char name[65];} Sym;
 typedef struct {uint32_t offset,id;} Rel;
 typedef struct {
  uint8_t text[65536];uint32_t size,ns,nr,committed,begins,aborts,fail_emit;
@@ -23,11 +23,15 @@ static int emit(void *u,const XhEngineEvent *e){Object *o=u;Sym *s;Rel *r;
 
  switch(e->kind){
  case XH_ENGINE_SECTION:REQUIRE(e->as.section.id==1 && !strcmp(e->as.section.name,".text"));
+  REQUIRE(e->as.section.type==XH_ENGINE_SECTION_PROGBITS);
+  REQUIRE(e->as.section.flags==(XH_ENGINE_SECTION_ALLOC|XH_ENGINE_SECTION_EXEC));
   REQUIRE(e->as.section.size<=sizeof(o->text));o->size=e->as.section.size;break;
  case XH_ENGINE_BYTES:REQUIRE(e->as.bytes.offset+e->as.bytes.size<=o->size);
   memcpy(o->text+e->as.bytes.offset,e->as.bytes.data,e->as.bytes.size);break;
  case XH_ENGINE_SYMBOL:REQUIRE(o->ns<128);s=&o->syms[o->ns++];s->id=e->as.symbol.id;
   s->offset=e->as.symbol.offset;s->size=e->as.symbol.size;s->defined=e->as.symbol.section_id!=0;
+  s->binding=e->as.symbol.binding;s->visibility=e->as.symbol.visibility;s->type=e->as.symbol.type;s->origin=0;
+  REQUIRE(s->visibility==XH_ENGINE_VIS_DEFAULT && s->type==XH_ENGINE_SYMBOL_FUNC);
   strcpy(s->name,e->as.symbol.name);break;
  case XH_ENGINE_RELOC:REQUIRE(e->as.reloc.kind==1 && e->as.reloc.width==4 && !e->as.reloc.addend);
   REQUIRE(o->nr<256);r=&o->rels[o->nr++];r->offset=e->as.reloc.offset;r->id=e->as.reloc.symbol_id;break;
@@ -53,27 +57,45 @@ static XhEngineStatus build(Object *o,Memory *mem,const char *cpu,const XhEngine
 static uint32_t get32(const uint8_t *p){return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
 static void put32(uint8_t *p,uint32_t v){p[0]=(uint8_t)v;p[1]=(uint8_t)(v>>8);p[2]=(uint8_t)(v>>16);p[3]=(uint8_t)(v>>24);}
 typedef struct {uint8_t text[131072];uint32_t size,ns;Sym syms[256];} Image;
-/* Event IDs are object-local. Resolve references through each object's own symbol table. */
-static int link_raw(Image *im,Object **objects,uint32_t count){uint32_t bases[8],i,j,k,t;memset(im,0,sizeof(*im));if(count>8)return -1;
-
- for(i=0;i<count;i++){Object *o=objects[i];if(!o->committed || im->size+o->size>sizeof(im->text))return -1;
-
-  bases[i]=im->size;memcpy(im->text+im->size,o->text,o->size);im->size+=o->size;
-  for(j=0;j<o->ns;j++)if(o->syms[j].defined){Sym *s;if(im->ns==256)return -1;
-
-   for(k=0;k<im->ns;k++)if(!strcmp(im->syms[k].name,o->syms[j].name))return -1;
-
-   s=&im->syms[im->ns++];*s=o->syms[j];s->offset+=bases[i];}
+/* This bounded static RAW demonstration publishes only a completely linked image.
+ * IDs and LOCAL definitions belong to one object; GLOBAL/WEAK names span objects.
+ * Visibility is preserved; hidden globals still participate in this static link. */
+static int link_raw(Image *im,Object **objects,uint32_t count){
+ Image staged;Image *work=&staged;uint32_t bases[8],i,j,k,t;
+ memset(work,0,sizeof(*work));if(count>8)return -1;
+ for(i=0;i<count;i++){Object *o=objects[i];
+  if(!o->committed || work->size+o->size>sizeof(work->text))return -1;
+  bases[i]=work->size;memcpy(work->text+work->size,o->text,o->size);work->size+=o->size;
+  for(j=0;j<o->ns;j++)if(o->syms[j].defined){Sym *s;
+   if(work->ns==256)return -1;
+   if(o->syms[j].binding==XH_ENGINE_BIND_GLOBAL){
+    for(k=0;k<work->ns;k++)if(work->syms[k].binding==XH_ENGINE_BIND_GLOBAL &&
+       !strcmp(work->syms[k].name,o->syms[j].name))return -1;
+   }
+   s=&work->syms[work->ns++];*s=o->syms[j];s->offset+=bases[i];s->origin=i;
+  }
  }
- for(i=0;i<count;i++){Object *o=objects[i];for(j=0;j<o->nr;j++){Rel *r=&o->rels[j];
+ for(i=0;i<count;i++){Object *o=objects[i];for(j=0;j<o->nr;j++){
+  Rel *r=&o->rels[j];const Sym *ref,*definition=NULL;
   if(r->offset>o->size || o->size-r->offset<4 || get32(o->text+r->offset)!=0)return -1;
-
   for(k=0;k<o->ns && o->syms[k].id!=r->id;k++){}if(k==o->ns)return -1;
-
-  for(t=0;t<im->ns && strcmp(im->syms[t].name,o->syms[k].name);t++){}if(t==im->ns)return -1;
-
-  put32(im->text+bases[i]+r->offset,im->syms[t].offset);
- }}return 0;
+  ref=&o->syms[k];
+  if(ref->binding==XH_ENGINE_BIND_LOCAL){
+   if(!ref->defined)return -1;
+   for(t=0;t<work->ns;t++)if(work->syms[t].origin==i && work->syms[t].id==ref->id){definition=&work->syms[t];break;}
+  }else{
+   for(t=0;t<work->ns;t++){const Sym *s=&work->syms[t];
+    if(s->binding==XH_ENGINE_BIND_LOCAL || strcmp(s->name,ref->name))continue;
+    if(!definition || s->binding==XH_ENGINE_BIND_GLOBAL)definition=s;
+    if(s->binding==XH_ENGINE_BIND_GLOBAL)break;
+   }
+  }
+  if(!definition){
+   /* Undefined weak references have the conventional zero value. */
+   if(ref->binding!=XH_ENGINE_BIND_WEAK)return -1;
+  }else put32(work->text+bases[i]+r->offset,definition->offset);
+ }}
+ *im=*work;return 0;
 }
 static const Sym *at(const Image *im,uint32_t address){uint32_t i;for(i=0;i<im->ns;i++)if(im->syms[i].offset==address)return &im->syms[i];return NULL;}
 static uint32_t address(const Image *im,const char *name){uint32_t i;for(i=0;i<im->ns;i++)if(!strcmp(im->syms[i].name,name))return im->syms[i].offset;REQUIRE(0);return 0;}
@@ -215,12 +237,13 @@ static void scalar_cases(const char *cpu,int fast){
  }
 }
 int main(void){
- static Object base,fast,caller,callee;static Image im;Memory mem={0};Object *objects[2];uint32_t out;
+ static Object base,fast,caller,callee;static Image im,saved;Memory mem={0};Object *objects[3];uint32_t out;
  const char *cpus[]={"simple32-base","simple32-fast"};uint32_t k;
  mem.budget=100000;
  REQUIRE(build(&base,&mem,cpus[0],&module)==XH_ENGINE_OK);
  REQUIRE(build(&fast,&mem,cpus[1],&module)==XH_ENGINE_OK);
- REQUIRE(base.size>fast.size && base.nr==2 && fast.nr==2);
+ REQUIRE(base.size==93 && fast.size==78 && base.nr==2 && fast.nr==2);
+ REQUIRE(base.syms[0].binding==XH_ENGINE_BIND_GLOBAL && base.syms[1].binding==XH_ENGINE_BIND_LOCAL && base.syms[2].binding==XH_ENGINE_BIND_LOCAL);
  for(k=0;k<2;k++){objects[0]=k?&fast:&base;REQUIRE(link_raw(&im,objects,1)==0);
   REQUIRE(run(&im,address(&im,"f_1"),(int)k,&out)==0 && out==42);
   REQUIRE(run(&im,address(&im,"f_1"),!(int)k,&out)!=0);scalar_cases(cpus[k],(int)k);
@@ -232,6 +255,32 @@ int main(void){
   REQUIRE(build(&caller,&mem,cpus[1],&cm)==XH_ENGINE_OK);REQUIRE(build(&callee,&mem,cpus[1],&em)==XH_ENGINE_OK);
   objects[0]=&caller;REQUIRE(link_raw(&im,objects,1)!=0);objects[1]=&callee;
   REQUIRE(link_raw(&im,objects,2)==0);REQUIRE(run(&im,address(&im,"f_1"),1,&out)==0 && out==42);
+  saved=im;
+  /* A definition without EXPORT cannot satisfy the other object's import. */
+  {Object local={0};exported.flags=0;
+   REQUIRE(build(&local,&mem,cpus[1],&em)==XH_ENGINE_OK);objects[1]=&local;
+   REQUIRE(link_raw(&im,objects,2)!=0 && !memcmp(&im,&saved,sizeof(im)));
+  }
+  objects[1]=&callee;
+  /* Strong duplicate exports fail; the already published image survives. */
+  objects[2]=&callee;REQUIRE(link_raw(&im,objects,3)!=0 && !memcmp(&im,&saved,sizeof(im)));
+  /* Synthetic binding variants exercise precedence in both input orders. */
+  {Object weak=callee;weak.syms[0].binding=XH_ENGINE_BIND_WEAK;
+   objects[1]=&weak;objects[2]=&callee;REQUIRE(link_raw(&im,objects,3)==0);
+   REQUIRE(get32(im.text+caller.rels[1].offset)==caller.size+weak.size);
+   objects[1]=&callee;objects[2]=&weak;REQUIRE(link_raw(&im,objects,3)==0);
+   REQUIRE(get32(im.text+caller.rels[1].offset)==caller.size);
+  }
+ }
+ /* Identical LOCAL names in two objects remain distinct, including self refs. */
+ {Object a={0},b={0};XhEngineIrFunction fs[]={functions[0],functions[1],functions[2]};
+  XhEngineIrModule m=module;fs[0].flags=0;m.flags=0;m.entry_symbol_id=0;m.functions=fs;
+  REQUIRE(build(&a,&mem,cpus[1],&m)==XH_ENGINE_OK);
+  REQUIRE(build(&b,&mem,cpus[1],&m)==XH_ENGINE_OK);objects[0]=&a;objects[1]=&b;
+  REQUIRE(link_raw(&im,objects,2)==0 && im.ns==6);
+  REQUIRE(run(&im,0,1,&out)==0 && out==42);
+  REQUIRE(run(&im,a.size,1,&out)==0 && out==42);
+  REQUIRE(get32(im.text+a.size+b.rels[0].offset)==a.size+b.syms[1].offset);
  }
  {Object o={0};Memory failed={0};failed.budget=1;
   REQUIRE(build(&o,&failed,cpus[0],&module)==XH_ENGINE_FAILED);
@@ -242,8 +291,8 @@ int main(void){
   REQUIRE(!o.committed && o.aborts==1 && !mem.live && mem.frees==frees+1);
  }
  {Object o={0};uint32_t attempts=mem.attempts;
-  REQUIRE(build(&o,&mem,"unknown-cpu",&module)==XH_ENGINE_FAILED);
-  REQUIRE(mem.attempts==attempts && !o.committed && o.aborts==1);
+  REQUIRE(build(&o,&mem,"unknown-cpu",&module)==XH_ENGINE_UNSUPPORTED);
+  REQUIRE(mem.attempts==attempts && !o.begins && !o.committed && !o.aborts);
  }
  /* Recursion is legal IR: execution must fail at the documented frame bound. */
  {XhEngineIrInstruction code[]={I(DIRECT_CALL,I32,9),I(RETURN,I32,0)};
@@ -271,6 +320,6 @@ int main(void){
   REQUIRE(run(&im,address(&im,"f_8"),0,&out)!=0);
  }
  REQUIRE(mem.allocs==mem.frees && !mem.live);
- printf("simple32 source SDK: result=42 base=%lu fast=%lu; cross-object relocation=42; scalar edges and allocation cleanup OK\n",(unsigned long)base.size,(unsigned long)fast.size);
+ printf("simple32 source SDK: result=42 base=%lu fast=%lu; cross-object relocation=42; local collision=42; missing export unresolved; weak precedence and atomic link failure OK; CPU preflight OK; scalar edges and allocation cleanup OK\n",(unsigned long)base.size,(unsigned long)fast.size);
  return 0;
 }

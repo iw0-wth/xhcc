@@ -1,65 +1,63 @@
-# Independent engine SDK v1 contract
+# Independent engine SDK v2 contract
 
-This phase implements a C source SDK for independently compiled engines. It is a prerequisite for the intended fixed-host Wasm engine-package runtime. It does not yet let an unchanged host load an external bytecode package and add an ISA.
+The public boundary is [xh_engine.h](../include/xh_engine.h), built on [xh_engine_ir.h](../include/xh_engine_ir.h). [engine_host.c](../src/engine/engine_host.c) and [neutral_ir.c](../src/engine/neutral_ir.c) depend on no legacy backend, registry, compiler state or package headers. The synchronous host and IR validator allocate no heap storage internally. This contract supplies the prerequisites for external program bindings; fixed-host package execution is a separate implementation and acceptance test.
 
-The public boundary is [xh_engine.h](../include/xh_engine.h), built on [xh_engine_ir.h](../include/xh_engine_ir.h). The implementation is [engine_host.c](../src/engine/engine_host.c) and [neutral_ir.c](../src/engine/neutral_ir.c). None depends on the legacy backend, registry, compiler state or package headers. The host and IR validator allocate no heap storage internally.
+## Descriptor, binding and registry
 
-## Descriptor and registry
+This development SDK requires exact `struct_size`, API version **2** and IR version 1. Version 1 is rejected with `XH_ENGINE_UNSUPPORTED`; there is deliberately no binary compatibility claim. Recompile source consumers against the new layout and callback signature. A descriptor supplies a nonzero engine ID, a name of 1–64 characters, a model, capability masks, output profiles, CPU table, format and all four lifecycle callbacks.
 
-V1 requires exact `struct_size`, API version 1 and IR version 1. A descriptor supplies a nonzero engine ID, a name of 1–64 characters, a model, capability masks, output profiles and all four lifecycle callbacks. Exact structure size is intentional for this version; accepting future layouts requires an explicit compatibility contract.
+The registry borrows immutable descriptor pointers and names. Caller-owned storage has capacity at most 16. Keep descriptors, CPU/relocation tables, their strings, the implementation context and registry storage alive for every use. Registration rejects duplicate engine IDs and names and preserves the original descriptor pointer. It copies nothing and allocates nothing.
 
-The registry borrows immutable descriptor pointers and names. Caller-owned storage has capacity at most 16. The caller must keep descriptors, names and the storage alive for every registry use. Registration rejects duplicate IDs and names; lookup preserves the original pointer. Registration does not copy a descriptor or allocate memory.
+`void *implementation` borrows an immutable program or binder context. `open(const XhEngineDesc *desc, const XhEngineConfig *config, void **ctx)` receives the exact selected descriptor, so common callbacks can bind multiple independent programs without a mutable global program selector. Native descriptors may use NULL; a program binder validates its own implementation context. Per-compilation mutable state belongs in `ctx`, rather than in the borrowed program. Services provide caller-controlled allocation when a binding needs private state.
 
-The model is deliberately limited to 8-bit bytes, 4-byte pointers, 32-bit scalars, 4-byte words, little endian, and nonzero power-of-two stack alignment. The target model must match the descriptor. The host has no builtin ISA-name switch. This model does not define arbitrary C ABIs, floating point, aggregates, pointer operations or widths for C types outside the neutral IR.
+The model admits 8-bit bytes, 4-byte pointers, 32-bit scalars, 4-byte words, little endian, and nonzero power-of-two stack alignment. `cpus` is a caller-owned array of 1–8 `XhEngineCpu {cpu_id, model}` entries with unique bounded names. Initial v2 requires every CPU model to equal `desc.model`; the configuration target model must match as well. Capability masks remain descriptor-wide. A well-formed but unlisted configuration `cpu_id` returns `XH_ENGINE_UNSUPPORTED` before `begin` or `open`. The host uses no builtin ISA-name switch. This model does not define arbitrary C ABIs, floating point, aggregates, pointer operations or additional C type widths.
 
-Opcode, binary-operation and type masks use `1u << enum_value`. Descriptor masks may contain extension bits unknown to this host. A validated module's actual requirements must be supported before any transaction or engine callback. Imports and exports require their capabilities, and an entry requires its capability. Only defined functions receive `compile_function`; the callback also receives the full module so imports and signatures remain available.
+Opcode, binary-operation and type masks use `1u << enum_value`. Descriptor masks may contain extension bits unknown to this host. Every validated module requirement must be supported before any transaction or engine callback. Imports and exports require their capabilities; entry requires its capability. Only defined functions receive `compile_function`; that callback also receives the full module, including imports and signatures.
 
-`cpu_id` is an opaque bounded string. There is no descriptor CPU list or CPU preflight callback in v1. An engine may reject a CPU in `open`; its nonzero callback result currently maps to the generic engine failure status, rather than a distinct unsupported-CPU status.
+## Module format
+
+`desc.format` is fixed for the entire output module. `XhEngineFormat` supplies `kind`, `object_class`, `endian`, nonzero 16-bit `machine`, 32-bit `flags`, a borrowed relocation table and its count. Supported kinds are `XH_ENGINE_FORMAT_RAW = 0` and `XH_ENGINE_FORMAT_ELF32_RELA = 1`; unknown kinds return `XH_ENGINE_UNSUPPORTED` during descriptor validation/registration. Both currently require class 32 and little endian 1. Machine IDs are opaque: experimental IDs such as `0xff00` and established architecture IDs are allowed, so third parties can implement existing architectures. Only zero is invalid. Format flags are opaque object-header flags and are preserved without ISA interpretation.
+
+The relocation table has at most 32 `XhEngineRelocKind {kind_id, object_type, width}` declarations. Event `kind_id` is nonzero and unique; `object_type` is the output format's relocation number (0–255 for ELF32 RELA, including the standard no-op number 0). Width is 1, 2, 4 or 8 bytes. Distinct event kinds may map to the same object relocation number. Every emitted relocation must match a declared event kind and its exact width. The host checks neither instruction bits nor ISA relocation arithmetic; the engine and downstream linker own those semantics. Addends are always explicit signed `int32_t`; object writers must preserve their values without unsigned reinterpretation.
+
+`XH_ENGINE_OUTPUT_OBJECT = 1` selects the generic event stream below. The historical source spelling `XH_ENGINE_OUTPUT_RAW_OBJECT` aliases that same profile; it is not a second event representation. The selected format determines how an object sink serializes events.
 
 ## Compilation and lifetime
 
-The host validates descriptor/configuration, the complete module, and required capabilities before calling any sink or engine callback. A failed preflight cannot call `begin`, `open` or emit output.
+Descriptor/configuration validation, CPU selection, complete module validation and capability preflight precede any sink or engine callback. Failed preflight cannot call `begin`, `open` or emit output.
 
 Success follows:
 
 ```
-begin -> open -> compile_function for each definition -> finalize -> commit -> close(ctx, 1)
+begin -> open(desc, config, &ctx) -> compile_function for each definition -> finalize -> commit -> close(ctx, 1)
 ```
 
-After any failure beginning with the attempt to call `begin`, the host calls `close(ctx, 0)` if `ctx` is non-NULL, then calls `abort` exactly once. This includes an unsuccessful `open` that supplied a context. An unsuccessful `open` with NULL context receives no `close`. A successful `open` must supply a non-NULL context. A commit failure also closes with failure and aborts.
+After any failure beginning with the attempt to call `begin`, the host calls `close(ctx, 0)` if `ctx` is non-NULL, then calls `abort` exactly once. This includes unsuccessful `open` that supplied a context. Failed `open` with NULL context receives no `close`; successful `open` must supply non-NULL context. Failed commit also closes with failure and aborts.
 
-The guarded configuration, services copy and sink context live only through the synchronous invocation, including `close`. Engines must not retain them. Descriptor/module/configuration objects and their arrays remain caller-owned and immutable during use. Services forward caller-provided allocation, free and diagnostic callbacks with the caller's user context. The host does not allocate on behalf of the engine automatically.
+The guarded configuration, services copy and sink context live only through the synchronous invocation, including `close`. Engines must not retain them. Descriptor/module/configuration objects and arrays remain caller-owned and immutable during use. Services forward caller-provided allocation, free and diagnostic callbacks with the caller's user context. The host does not allocate automatically on behalf of the engine.
 
-The engine receives only the guarded sink's `emit` callback; its `begin`, `commit` and `abort` pointers are NULL. Engine callbacks must not cast away the contract or call host-owned transaction operations. This is an in-process source contract, not a memory-isolation boundary.
+The engine receives only the guarded sink's `emit` callback; `begin`, `commit` and `abort` are NULL. Engine callbacks must not cast away this contract or call host-owned transaction operations. This C source contract is not a memory-isolation boundary.
 
 ## Transactional object events
 
-A caller-provided sink implements `begin`, `emit`, `commit` and `abort`. Status callbacks return 0 on success and -1 on failure; the host treats every nonzero result as failure. Begin and emit must stage privately, commit must publish atomically only on success, and failed commit must leave publication unchanged. Abort is infallible and discards staged state, including after an unsuccessful begin. The host cannot make a nontransactional external sink atomic by itself.
+The caller supplies sink `begin`, `emit`, `commit` and `abort`. Status callbacks return 0 on success and -1 on failure; every nonzero return is failure. Begin and emit stage privately; commit publishes atomically only on success. Failed commit leaves publication unchanged. Infallible abort discards staging, including after unsuccessful begin. The host cannot make an arbitrary nontransactional sink atomic.
 
-The engine emits four event kinds:
+- `SECTION` declares a unique nonzero opaque ID, bounded name, immutable extent, type and flags. Type is `PROGBITS` or `NOBITS`; flags are any combination of `ALLOC`, `WRITE`, `EXEC`, with unknown bits rejected. WAX combinations are legal. Alignment must be a power of two at most 65,536. Empty sections are valid.
+- `BYTES` borrows data for the call and writes within a previously declared PROGBITS section. A zero-length write may use NULL data. NOBITS rejects byte events, including empty writes.
+- `SYMBOL` declares a unique nonzero opaque ID, bounded name, binding (`LOCAL`, `GLOBAL`, `WEAK`), visibility (`DEFAULT`, `HIDDEN`) and type (`NOTYPE`, `OBJECT`, `FUNC`). A defined symbol range must fit a previously declared section. Section 0 means undefined, requires offset and size 0, and rejects LOCAL binding. Names may repeat, including local names; the host enforces ID uniqueness. A later generic link phase owns duplicate-export conflict policy.
+- `RELOC` supplies a previously declared PROGBITS section, offset, declared relocation kind, exact declared width, explicit signed 32-bit addend and nonzero symbol ID. Its full width must fit. NOBITS cannot receive relocations. Forward symbol references are allowed but must resolve to a SYMBOL event before commit.
 
-- `SECTION` declares a unique nonzero opaque ID, bounded name, power-of-two alignment and immutable extent. Empty sections are valid.
-- `BYTES` borrows data only for the call and writes inside an already declared section. A zero-length write may use NULL data.
-- `SYMBOL` declares a unique nonzero opaque ID and bounded name. Its range must fit a previously declared section. Section 0 means undefined and requires offset and size 0.
-- `RELOC` supplies a previously declared section, offset, nonzero opaque relocation kind, explicit signed 32-bit addend, width 1/2/4/8 and a nonzero symbol ID. Its full width must fit the section. Forward symbol references are allowed but must resolve to a declared symbol before commit.
+Section/symbol IDs are event IDs, not prescribed object-file indices. Neutral IR symbol IDs may be 0 or `UINT32_MAX`; engines map them to legal nonzero event IDs when necessary. The host validates ranges, properties, declarations and references without reading the engine byte payload.
 
-Section/symbol IDs are SDK event IDs, not prescribed object-file indices. Neutral IR symbol IDs may be 0 or `UINT32_MAX`; engines must map them to legal nonzero output IDs when necessary. Relocation kinds have no builtin ISA table in the host. The host validates ranges and references, without reading the engine's byte payload.
+The guard uses bounded automatic storage for section extents/types, symbol IDs and relocation references. Defaults are 32 sections, 128 symbols, 256 relocations and 65,536 bytes. Zero individual limits select defaults; larger limits return `XH_ENGINE_LIMIT`. The byte limit independently bounds total section extents (including NOBITS) and total byte-event lengths, so repeated writes consume the write budget.
 
-The guard records section extents, symbol IDs and relocation references in bounded automatic storage. Defaults are 32 sections, 128 symbols, 256 relocations and 65,536 bytes. Zero per-field limits select these defaults. Larger limits return `XH_ENGINE_LIMIT`. The byte limit independently bounds total declared section extents and total byte-event lengths, so repeated writes also consume the byte-event budget.
-
-The first malformed event or underlying emit failure is sticky. Later emits return failure without reaching the caller's sink. The host prevents commit even if the engine ignores an emit result and reports success. Emits from `close` are blocked, including after commit. Events, names and byte pointers are borrowed only for the current emit call; sinks must copy anything retained in staged state.
-
-## Deliberate limits and next phase
-
-This is a bounded raw object-event contract, not a complete portable ELF writer. V1 does not yet describe section flags/type, symbol binding/visibility, object format, ISA relocation interpretation or a full C ABI. The existing compiler and old backend registry are unchanged. Static linkage of a third-party source sample establishes the SDK boundary; it does not establish fixed-host package loading.
-
-The later external-bytecode runtime must consume an explicit versioned package representation, implement safe runtime imports for this contract and demonstrate that a fixed host can acquire a new ISA without rebuilding the host. That acceptance step remains separate from the current native/WASI SDK tests.
+The first malformed event or underlying emit failure is sticky: later emits fail without reaching the sink and commit is prevented even if the engine ignores emit failure. Emits from `close` are blocked, including after successful commit. Events, names and data are borrowed for the current emit call; sinks copy anything retained in staging.
 
 ## Validation evidence
 
-[test_engine_host.py](../tests/test_engine_host.py) independently compiles a separate child engine against the public SDK, then runs the same lifecycle and fault-injection harness natively and under WASI/Wasmtime. Only the new host and neutral IR sources are linked. Compilation uses C99 with `-Wall -Wextra -Werror`.
+[test_engine_host.py](../tests/test_engine_host.py) compiles a separate child against this SDK and runs the same lifecycle and fault harness natively and under WASI/Wasmtime. It links only the host and neutral IR implementation, using C99 with `-Wall -Wextra -Werror`.
 
-The harness covers successful publication; every lifecycle failure stage; open failures with and without context; exact close-before-abort order; ignored sink errors; nonzero callback failure results; byte and relocation bounds; duplicate and unresolved IDs; section alignment; aggregate write budget; symbol capacity; empty sections; descriptor/name/registry checks; and unsupported or malformed module preflight with no engine or sink activity.
+The original success/failure paths remain covered: every lifecycle stage; open failure with and without context; close-before-abort; ignored/nonzero sink failures; bounds, duplicate/unresolved IDs, alignment, budgets, capacity, empty sections and callback-free IR preflight. V2 adds API 1 rejection, CPU selection/model tables, unknown CPU preflight, format/class/endian/machine/flags validation, relocation declarations and width matching, section flags/types/NOBITS restrictions, symbol binding/visibility/type validation, WAX acceptance, RAW profile and interleaved immutable implementation bindings sharing callbacks.
 
 From the repository root:
 
@@ -67,4 +65,4 @@ From the repository root:
 python tests/test_engine_host.py
 ```
 
-Both native and WASI runs print `engine-host lifecycle/registry/preflight/sticky/transaction OK`. The test configures child-process DLL search paths from its interpreter and selected native compiler. [test_engine_ir.py](../tests/test_engine_ir.py) separately validates the canonical scalar/control/direct-call IR profile.
+Both native and WASI runs print `engine-host v2 lifecycle/registry/preflight/sticky/transaction/CPU/format/binding OK`. The test configures child DLL search paths from its interpreter and selected native compiler. [test_engine_ir.py](../tests/test_engine_ir.py) separately validates the neutral scalar/control/direct-call IR profile.

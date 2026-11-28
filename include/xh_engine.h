@@ -7,7 +7,11 @@
 extern "C" {
 #endif
 
-#define XH_ENGINE_API_VERSION 1u
+/* Development SDK: v1 binary layouts/callbacks are deliberately incompatible. */
+#define XH_ENGINE_API_VERSION 2u
+#define XH_ENGINE_MAX_CPUS 8u
+#define XH_ENGINE_MAX_RELOC_KINDS 32u
+#define XH_ENGINE_MAX_ALIGNMENT 65536u
 #define XH_ENGINE_MAX_ENGINES 16u
 #define XH_ENGINE_MAX_SECTIONS 32u
 #define XH_ENGINE_MAX_SYMBOLS 128u
@@ -16,6 +20,25 @@ extern "C" {
 #define XH_ENGINE_NAME_MAX 64u /* maximum characters, excluding final NUL */
 #define XH_ENGINE_BIT(n) (UINT32_C(1) << (n))
 #define XH_ENGINE_OUTPUT_OBJECT 1u
+/* Historical source spelling: profile 1 is the same generic object events. */
+#define XH_ENGINE_OUTPUT_RAW_OBJECT XH_ENGINE_OUTPUT_OBJECT
+#define XH_ENGINE_FORMAT_RAW 0u
+#define XH_ENGINE_FORMAT_ELF32_RELA 1u
+#define XH_ENGINE_CLASS32 32u
+#define XH_ENGINE_ENDIAN_LITTLE 1u
+#define XH_ENGINE_SECTION_PROGBITS 1u
+#define XH_ENGINE_SECTION_NOBITS 2u
+#define XH_ENGINE_SECTION_ALLOC 1u
+#define XH_ENGINE_SECTION_WRITE 2u
+#define XH_ENGINE_SECTION_EXEC 4u
+#define XH_ENGINE_BIND_LOCAL 0u
+#define XH_ENGINE_BIND_GLOBAL 1u
+#define XH_ENGINE_BIND_WEAK 2u
+#define XH_ENGINE_VIS_DEFAULT 0u
+#define XH_ENGINE_VIS_HIDDEN 1u
+#define XH_ENGINE_SYMBOL_NOTYPE 0u
+#define XH_ENGINE_SYMBOL_OBJECT 1u
+#define XH_ENGINE_SYMBOL_FUNC 2u
 #define XH_ENGINE_CAP_IMPORT 1u
 #define XH_ENGINE_CAP_EXPORT 2u
 #define XH_ENGINE_CAP_ENTRY 4u
@@ -26,13 +49,33 @@ typedef enum XhEngineStatus {
     XH_ENGINE_SINK_FAILED = 6
 } XhEngineStatus;
 
-/* Version 1 admits only 8-bit bytes, 4-byte pointers/words, 32-bit scalars,
+/* Version 2 admits only 8-bit bytes, 4-byte pointers/words, 32-bit scalars,
  * little endian (1), and a nonzero power-of-two stack alignment. No ISA names
  * or builtin ISA list participate in model or capability validation. */
 typedef struct XhEngineModel {
     uint32_t byte_bits, pointer_bytes, scalar_bits, word_bytes;
     uint32_t little_endian, stack_alignment;
 } XhEngineModel;
+
+/* Caller-owned immutable tables. Initial v2 CPU models must equal desc.model;
+ * capability masks remain descriptor-wide. CPU IDs are unique bounded names. */
+typedef struct XhEngineCpu {
+    const char *cpu_id;
+    XhEngineModel model;
+} XhEngineCpu;
+/* kind_id is the engine event ID; object_type is the format relocation number.
+ * Width is 1/2/4/8 bytes. Addends are always explicit signed int32_t (RELA).
+ * For ELF32_RELA object_type must fit its 8-bit r_info relocation field. */
+typedef struct XhEngineRelocKind {
+    uint32_t kind_id, object_type, width;
+} XhEngineRelocKind;
+typedef struct XhEngineFormat {
+    uint32_t kind, object_class, endian;
+    uint16_t machine; /* any nonzero machine; no builtin ISA name switch */
+    uint32_t flags;
+    const XhEngineRelocKind *relocations;
+    uint32_t relocation_count;
+} XhEngineFormat;
 
 typedef struct XhEngineServices {
     void *user;
@@ -50,14 +93,20 @@ typedef enum XhEngineEventKind {
  * are borrowed only during emit(). Names have 1..64 characters plus NUL.
  * SECTION declares immutable extent (size); BYTES writes within that extent.
  * Symbol IDs are unique; relocations may forward-reference symbols, but every
- * reference must have a SYMBOL event before commit. Relocation kind is opaque,
- * nonzero; addend is explicit and signed. No ISA relocation table is implied. */
+ * reference must have a SYMBOL event before commit. Relocation kind must match
+ * the descriptor declaration and width; addend is explicit signed int32_t.
+ * No builtin ISA relocation table is implied. PROGBITS alone accepts bytes or
+ * relocations; NOBITS reserves extent only. Alignment is pow2 <= 65536. Section
+ * flags may combine ALLOC/WRITE/EXEC (including WAX). Undefined symbols cannot
+ * be LOCAL and require offset=size=0. Symbol names may repeat; IDs may not. */
 typedef struct XhEngineEvent {
     uint32_t kind;
     union {
-        struct { uint32_t id, size, alignment; const char *name; } section;
+        struct { uint32_t id, size, alignment; const char *name;
+                 uint32_t type, flags; } section;
         struct { uint32_t section_id, offset, size; const uint8_t *data; } bytes;
-        struct { uint32_t id, section_id, offset, size; const char *name; } symbol;
+        struct { uint32_t id, section_id, offset, size; const char *name;
+                 uint32_t binding, visibility, type; } symbol;
         struct { uint32_t section_id, offset, symbol_id, kind, width;
                  int32_t addend; } reloc;
     } as;
@@ -85,7 +134,7 @@ typedef struct XhEngineLimits {
 typedef struct XhEngineConfig {
     uint32_t struct_size, api_version;
     XhEngineModel target_model;
-    const char *cpu_id; /* opaque name; 1..64 characters */
+    const char *cpu_id; /* descriptor CPU name; unknown => UNSUPPORTED preflight */
     uint32_t output_profile;
     XhEngineLimits limits;
     XhEngineServices services;
@@ -99,7 +148,15 @@ typedef struct XhEngineDesc {
     XhEngineModel model;
     uint32_t opcode_mask, binary_mask, type_mask, flags;
     uint32_t output_profiles; /* BIT(output_profile) */
-    int (*open)(const XhEngineConfig *config, void **ctx);
+    /* Borrowed immutable program/binder context. NULL is valid for native
+     * engines. A bytecode binder validates its own non-NULL program context.
+     * open receives this exact descriptor: distinct programs need no globals. */
+    void *implementation;
+    const XhEngineCpu *cpus;
+    uint32_t cpu_count;
+    XhEngineFormat format; /* fixed for the entire output module */
+    int (*open)(const struct XhEngineDesc *desc,
+                const XhEngineConfig *config, void **ctx);
     int (*compile_function)(void *ctx, const XhEngineIrModule *module,
                             const XhEngineIrFunction *function);
     int (*finalize)(void *ctx);

@@ -18,7 +18,7 @@
 
 当前接口见 [中立函数 IR](../include/xh_engine_ir.h) 和 [引擎宿主合同](../include/xh_engine.h)。它们是开发中的 V1，不是跨版本稳定 ABI 承诺。
 
-当前宿主事件合同仍需补齐 section 属性、symbol binding/visibility、对象 format descriptor，以及 CPU 模型的完整预检。没有这些就不能宣称通用 ELF writer/ABI 接入完成。
+开发中 API2 已补齐 implementation 绑定、section 属性、symbol binding/visibility、对象 format descriptor 和 CPU 表预检，并已实现 ISA 无关的 ELF32 little-endian RELA 事务 writer。它仍不是任意对象格式/ABI 的完整实现；现有 compiler/package/CLI 尚未转到新合同，固定宿主外部引擎程序执行也尚未实现。
 
 ## 独立引擎验收样例
 
@@ -35,9 +35,11 @@
 
 源码 SDK 通过后，接入清单可以包含第三方源和注册聚合单元，但不得为 simple32 修改核心 registry/packages/compiler/target model 的 ISA 名称判断。
 
+API2 阶段已执行独立标准对象闭环：真实 simple32 引擎与通用 writer 在 native/WASI 各生成四个 ELF32 RELA 文件，对应输出逐字节一致；从 `.text/.symtab/.rela.text` 读取实际数据，按 LOCAL/GLOBAL 和 import/export 完成跨对象修补，base/fast 及两种对象顺序都执行得到 42。该测试解释器仅覆盖 fixture 指令子集，不能代替固定宿主包加载、通用 linker 或完整 ISA 验收。
+
 ## 阶段 B：固定宿主，外部引擎程序
 
-先补齐开发中接口的 program context 绑定、section 属性、symbol binding/visibility 和 object format metadata，避免注册多个包时依赖全局状态。然后预置有界引擎程序解释器，复用阶段 A 的 IR、服务、对象事件和错误合同。引擎包携带版本化程序及资源，包含验证过的指令选择、合法化、ABI lowering、编码和 relocation 逻辑。
+开发中 API2 已补齐 program context 绑定、section 属性、symbol binding/visibility 和 object format metadata，避免注册多个包时依赖全局状态。下一步预置有界引擎程序解释器，复用阶段 A 的 IR、服务、对象事件和错误合同；具体候选 wire 见[引擎程序 V1 规范](engine-program-wire-v1.md)，该规范尚未实现，不是已通过的加载能力。引擎包携带版本化程序及资源，包含验证过的指令选择、合法化、ABI lowering、编码和 relocation 逻辑。
 
 首个执行模型采用固定宽度指令、U32 寄存器、私有有界内存、包内调用深度与共享 fuel；只能读取受检 IR/配置字段及发射受 guard 检查的对象事件，不能调用任意 native 函数或访问文件。ISA 的宽度、偏移、prologue/call/return 和 encoding 均由包程序决定，宿主不识别 simple32 opcode 或 CPU 名字。最终还需第二个独立 ISA 的同宿主验收，防止 VM 实际写死为首个实验架构。
 

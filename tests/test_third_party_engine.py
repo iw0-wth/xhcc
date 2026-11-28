@@ -55,8 +55,12 @@ class ThirdPartyEngineTests(unittest.TestCase):
                     run = subprocess.run([runtime, str(output)] if kind == "wasi" else [str(output)],
                                          env=env, capture_output=True, text=True)
                     self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-                    self.assertIn("result=42", run.stdout)
+                    self.assertIn("result=42 base=93 fast=78", run.stdout)
                     self.assertIn("cross-object relocation=42", run.stdout)
+                    self.assertIn("local collision=42", run.stdout)
+                    self.assertIn("missing export unresolved", run.stdout)
+                    self.assertIn("weak precedence and atomic link failure OK", run.stdout)
+                    self.assertIn("CPU preflight OK", run.stdout)
                     self.assertIn("allocation cleanup OK", run.stdout)
                     print(f"{kind}: {run.stdout.strip()}")
 

@@ -22,8 +22,10 @@ static uint32_t width(const Context *c,const XhEngineIrInstruction *i) {
  default:return 1;
  }
 }
-static int open_engine(const XhEngineConfig *cfg,void **out) {
+static int open_engine(const XhEngineDesc *desc,const XhEngineConfig *cfg,void **out) {
  Context *c; int fast;
+ /* Native implementation is borrowed and may be NULL; no binder state is needed. */
+ (void)desc;
  *out=NULL;
  if(!strcmp(cfg->cpu_id,"simple32-base"))fast=0;
  else if(!strcmp(cfg->cpu_id,"simple32-fast"))fast=1;
@@ -81,6 +83,7 @@ static int finalize(void *ctx) {
  if(!c->module)return -1;
  memset(&e,0,sizeof(e));e.kind=XH_ENGINE_SECTION;e.as.section.id=1;
  e.as.section.name=".text";e.as.section.size=c->used;e.as.section.alignment=1;
+ e.as.section.type=XH_ENGINE_SECTION_PROGBITS;e.as.section.flags=XH_ENGINE_SECTION_ALLOC|XH_ENGINE_SECTION_EXEC;
  if(c->sink.emit(c->sink.user,&e))return -1;
  e.kind=XH_ENGINE_BYTES;e.as.bytes.section_id=1;e.as.bytes.offset=0;
  e.as.bytes.size=c->used;e.as.bytes.data=c->text;
@@ -89,6 +92,8 @@ static int finalize(void *ctx) {
   const XhEngineIrFunction *f=&c->module->functions[k];
   memset(&e,0,sizeof(e));e.kind=XH_ENGINE_SYMBOL;e.as.symbol.id=k+1; /* Event IDs are nonzero; IR symbol IDs may be zero/UINT32_MAX. */
   (void)snprintf(name,sizeof(name),"f_%lu",(unsigned long)f->symbol_id);e.as.symbol.name=name;
+  e.as.symbol.binding=(f->flags&(XH_ENGINE_IR_FUNCTION_IMPORT|XH_ENGINE_IR_FUNCTION_EXPORT))?XH_ENGINE_BIND_GLOBAL:XH_ENGINE_BIND_LOCAL;
+  e.as.symbol.visibility=XH_ENGINE_VIS_DEFAULT;e.as.symbol.type=XH_ENGINE_SYMBOL_FUNC;
   if(!(f->flags&XH_ENGINE_IR_FUNCTION_IMPORT)){
    for(j=0;j<c->nsym && c->symbols[j].id!=f->symbol_id;j++){}
    if(j==c->nsym)return -1;
@@ -111,7 +116,14 @@ static void close_engine(void *ctx,int success) {
  Context *c=(Context*)ctx;XhEngineServices s=c->services;(void)success;
  s.free(s.user,c,sizeof(*c),8);
 }
+static const XhEngineCpu cpus[]={
+ {"simple32-base",{8,4,32,4,1,8}},
+ {"simple32-fast",{8,4,32,4,1,8}}
+};
+static const XhEngineRelocKind relocations[]={{1,1,4}};
 const XhEngineDesc simple32_engine={sizeof(XhEngineDesc),XH_ENGINE_API_VERSION,0x533332,
  "third-party-simple32",XH_ENGINE_IR_VERSION,{8,4,32,4,1,8},
  0x3fe,0x3e,7,XH_ENGINE_CAP_IMPORT|XH_ENGINE_CAP_EXPORT|XH_ENGINE_CAP_ENTRY,
- XH_ENGINE_BIT(XH_ENGINE_OUTPUT_OBJECT),open_engine,compile_function,finalize,close_engine};
+ XH_ENGINE_BIT(XH_ENGINE_OUTPUT_OBJECT),NULL,cpus,2,
+ {XH_ENGINE_FORMAT_RAW,XH_ENGINE_CLASS32,XH_ENGINE_ENDIAN_LITTLE,0xff00,0,relocations,1},
+ open_engine,compile_function,finalize,close_engine};
