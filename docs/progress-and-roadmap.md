@@ -26,7 +26,10 @@ arkcc 有 legacy 内置链接器；xhcc/xhccm 保留私有对象链接、部分�
 
 | 优先级 | 工作 | 完成验收 |
 | --- | --- | --- |
-| P0 最高优先 | [MicroPython MCU 工程构建](micropython-mcu-build-plan.md) | 默认文件文本传输已改[流式前端](streaming-frontend-plan.md)，大 TU 是前置；接着推进原工程 Makefile、受检预生成/可选冻结配置、大图与多 TU/链接规模。原仓库只读，实际操作仅在 SD 完整副本 |
+| P0 最高优先 | [第三方架构级引擎](third-party-engine-v1-plan.md) | 完成独立引擎合同、中立函数 IR、通用对象出口及受限引擎程序执行。最终以同一宿主 Wasm 仅增加外部包支持新 ISA 子集验收；源码 SDK 与配置模板均不能替代此条件 |
+| P1 | [PC make＋xhcc 工程回归](micropython-mcu-build-plan.md) | 新引擎通路接入后重新验证全对象、ELF/BIN、增量和 REPL。原仓库只读，实际操作仅在 SD 完整副本 |
+| P2 | 编译任务 RAM 5～6 MiB 阶段目标 | 同一工程与行为基线分项测量，优化 arena 生命周期及静态/堆/栈，并另计运行时开销 |
+| P3 | xhccm 完整编译 MicroPython | 在已验证流程上补真实 Makefile 兼容、有界大图和长列表、生成依赖、全固件与增量验收 |
 | 已验证，持续维护 | 原子输出、make 重复依赖和 RV32 系统指令外置 | 本批故障注入、GNU 行为对照、规则变体同 SHA 执行、完整回归及 SD 测试均通过；不代表完整 GNU make 或完整目标 ISA |
 | 已实现首版，继续扩展 | [ARM/RV32 共享标准 ELF 链接器](elf-linker-first-stage.md) | 显式对象、符号解析、受检脚本布局、ARM REL/RV32 RELA、ET_EXEC/binary 已接入；后续扩展目标/重定位/归档/运行库及脚本语法，各项单独验收 |
 | P1 | [未来 wasm 后端自举条件](wasm-bootstrap-plan.md) | 双 Python/无 Python 构建入口可用；补 wasm 输出引擎、WASI ABI、模块链接、编译自身源码所需语言/头文件与容量；目前不能自举 |
@@ -39,7 +42,7 @@ arkcc 有 legacy 内置链接器；xhcc/xhccm 保留私有对象链接、部分�
 
 ## 每批变更的交付顺序
 
-1. 冻结并审阅源码，构建两个应用。
+1. 冻结并审阅源码，构建受影响应用；通用合同变化验证四个应用。
 2. 完成对应专项测试与完整回归；期间不替换主程序以保证同 SHA 检查有效。
 3. 刷新模拟 SD，验证两应用、共享包和部署哈希。
 4. 更新能力边界，提交并核对工作区。
