@@ -7,8 +7,8 @@
 extern "C" {
 #endif
 
-/* Development SDK: v1 binary layouts/callbacks are deliberately incompatible. */
-#define XH_ENGINE_API_VERSION 2u
+/* Development SDK: v1/v2 binary layouts/callbacks are deliberately incompatible. */
+#define XH_ENGINE_API_VERSION 3u
 #define XH_ENGINE_MAX_CPUS 8u
 #define XH_ENGINE_MAX_RELOC_KINDS 32u
 #define XH_ENGINE_MAX_ALIGNMENT 65536u
@@ -49,7 +49,7 @@ typedef enum XhEngineStatus {
     XH_ENGINE_SINK_FAILED = 6
 } XhEngineStatus;
 
-/* Version 2 admits only 8-bit bytes, 4-byte pointers/words, 32-bit scalars,
+/* Version 3 admits only 8-bit bytes, 4-byte pointers/words, 32-bit scalars,
  * little endian (1), and a nonzero power-of-two stack alignment. No ISA names
  * or builtin ISA list participate in model or capability validation. */
 typedef struct XhEngineModel {
@@ -57,7 +57,7 @@ typedef struct XhEngineModel {
     uint32_t little_endian, stack_alignment;
 } XhEngineModel;
 
-/* Caller-owned immutable tables. Initial v2 CPU models must equal desc.model;
+/* Caller-owned immutable tables. CPU models must equal desc.model;
  * capability masks remain descriptor-wide. CPU IDs are unique bounded names. */
 typedef struct XhEngineCpu {
     const char *cpu_id;
@@ -161,6 +161,14 @@ typedef struct XhEngineDesc {
                             const XhEngineIrFunction *function);
     int (*finalize)(void *ctx);
     void (*close)(void *ctx, int success);
+    /* Optional read-only validation after host prevalidation, before begin.
+     * Receives this exact descriptor (including implementation) and original
+     * config/module. Must not allocate, free, diagnose, emit, or invoke any sink
+     * callback. Independent nested host compilations may obey their own contract.
+     * Return a defined XhEngineStatus; unknown values become FAILED. */
+    XhEngineStatus (*preflight)(const struct XhEngineDesc *desc,
+                                const XhEngineConfig *config,
+                                const XhEngineIrModule *module);
 } XhEngineDesc;
 
 /* Caller owns registry storage and immutable descriptors, including names,
@@ -177,8 +185,11 @@ XhEngineStatus xh_engine_register(XhEngineRegistry *registry, const XhEngineDesc
 const XhEngineDesc *xh_engine_find_id(const XhEngineRegistry *registry, uint32_t id);
 const XhEngineDesc *xh_engine_find_name(const XhEngineRegistry *registry, const char *name);
 
-/* Synchronous, allocation-free host. Entire module and capability preflight
- * precede begin, then open/defined functions/finalize/commit/close(ctx,1).
+/* Synchronous, allocation-free host. Descriptor/config/CPU/module/capability
+ * validation, then optional desc.preflight, precede begin, followed by
+ * open/defined functions/finalize/commit/close(ctx,1). Preflight receives the
+ * original config before any guard exists: it MUST only validate read-only,
+ * without allocation or output. This native contract is not memory isolation.
  * Any failure after begin: close(ctx,0) (if open returned non-NULL ctx), then
  * abort exactly once. Failed open with NULL ctx has no close. Successful open
  * requires non-NULL ctx. commit failure also uses close(0), then abort.

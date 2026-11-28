@@ -241,6 +241,17 @@ XhEngineStatus xh_engine_compile(const XhEngineDesc *d, const XhEngineConfig *c,
         return XH_ENGINE_LIMIT;
     status = preflight(d, m);
     if (status != XH_ENGINE_OK) return status;
+    if (d->preflight) {
+        status = d->preflight(d, c, m);
+        switch (status) {
+        case XH_ENGINE_OK: break;
+        case XH_ENGINE_INVALID: case XH_ENGINE_UNSUPPORTED:
+        case XH_ENGINE_LIMIT: case XH_ENGINE_DUPLICATE:
+        case XH_ENGINE_FAILED: case XH_ENGINE_SINK_FAILED:
+            return status;
+        default: return XH_ENGINE_FAILED;
+        }
+    }
     g.sink = &c->sink;
     g.format = &d->format;
     guarded = *c;

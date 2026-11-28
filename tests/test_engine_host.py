@@ -75,7 +75,7 @@ const XhEngineDesc external_engine={sizeof(XhEngineDesc),XH_ENGINE_API_VERSION,0
  0x3fe,0x3e,7,XH_ENGINE_CAP_IMPORT|XH_ENGINE_CAP_EXPORT|XH_ENGINE_CAP_ENTRY,
  XH_ENGINE_BIT(XH_ENGINE_OUTPUT_OBJECT),NULL,cpus,2,
  {XH_ENGINE_FORMAT_ELF32_RELA,32,1,0xff00,0,relocations,1},
- open_child,function_child,finalize_child,close_child};
+ open_child,function_child,finalize_child,close_child,NULL};
 '''
 HARNESS = r'''
 #include "xh_engine.h"
@@ -86,7 +86,8 @@ extern const XhEngineDesc external_engine;
 int mode;
 static char logbuf[100];static unsigned logn,events,published,aborts;
 void trace(char c){logbuf[logn++]=c;logbuf[logn]=0;}
-static void *allocate(void*u,size_t s,size_t a){(void)u;(void)a;return malloc(s);}
+static unsigned allocations,preflight_calls;
+static void *allocate(void*u,size_t s,size_t a){(void)u;(void)a;allocations++;return malloc(s);}
 static void release(void*u,void*p,size_t s,size_t a){(void)u;(void)s;(void)a;free(p);}
 static void diag(void*u,uint32_t c,const char*m){(void)u;(void)c;(void)m;}
 static int begin(void*u){(void)u;trace('B');return mode==5?-1:0;}
@@ -101,8 +102,22 @@ int nested_run(void){
  st=xh_engine_compile(&child,nested_config,nested_module);mode=saved;
  return st==XH_ENGINE_OK?0:-1;
 }
+static const XhEngineDesc *preflight_desc;
+static const XhEngineConfig *preflight_config;
+static const XhEngineIrModule *preflight_module;
+static XhEngineStatus preflight_status;
+static int preflight_nested;
+static XhEngineStatus preflight_child(const XhEngineDesc *d,const XhEngineConfig *c,
+                                     const XhEngineIrModule *m){
+ preflight_calls++;trace('P');
+ if(d!=preflight_desc || c!=preflight_config || m!=preflight_module ||
+    !d->implementation || *(const int*)d->implementation!=mode ||
+    !c->sink.begin || !c->sink.commit || !c->sink.abort)return XH_ENGINE_INVALID;
+ if(preflight_nested && nested_run()!=0)return XH_ENGINE_FAILED;
+ return preflight_status;
+}
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"line %d: %s [%s]\n",__LINE__,#x,logbuf);return 1;}}while(0)
-static void reset(int m){mode=m;logn=events=published=aborts=0;logbuf[0]=0;}
+static void reset(int m){mode=m;logn=events=published=aborts=allocations=preflight_calls=0;logbuf[0]=0;}
 int main(void){
  XhEngineIrInstruction code[]={{XH_ENGINE_IR_CONST,XH_ENGINE_IR_I32,42},{XH_ENGINE_IR_RETURN,XH_ENGINE_IR_I32,0}};
  XhEngineIrBlock block={0,0,2};
@@ -171,9 +186,13 @@ int main(void){
  }
  reset(0);c.cpu_id="missing";CHECK(xh_engine_compile(&external_engine,&c,&module)==XH_ENGINE_UNSUPPORTED);CHECK(!logn);
  c.cpu_id="second-cpu";CHECK(xh_engine_compile(&external_engine,&c,&module)==XH_ENGINE_OK);c.cpu_id="synthetic-cpu";
- reset(0);c.api_version=1;CHECK(xh_engine_compile(&external_engine,&c,&module)==XH_ENGINE_UNSUPPORTED);CHECK(!logn);c.api_version=2;
- d=external_engine;d.api_version=1;CHECK(xh_engine_desc_validate(&d)==XH_ENGINE_UNSUPPORTED);
- CHECK(xh_engine_compile(&d,&c,&module)==XH_ENGINE_UNSUPPORTED);CHECK(!logn);
+ for(m=1;m<=2;m++){
+  reset(0);c.api_version=(uint32_t)m;
+  CHECK(xh_engine_compile(&external_engine,&c,&module)==XH_ENGINE_UNSUPPORTED);CHECK(!logn&&!allocations);
+  c.api_version=XH_ENGINE_API_VERSION;d=external_engine;d.api_version=(uint32_t)m;
+  CHECK(xh_engine_desc_validate(&d)==XH_ENGINE_UNSUPPORTED);
+  CHECK(xh_engine_compile(&d,&c,&module)==XH_ENGINE_UNSUPPORTED);CHECK(!logn&&!allocations);
+ }
  d=external_engine;d.cpu_count=9;CHECK(xh_engine_desc_validate(&d)==XH_ENGINE_INVALID);
  d=external_engine;d.cpus=NULL;CHECK(xh_engine_desc_validate(&d)==XH_ENGINE_INVALID);
  cpu[0]=external_engine.cpus[0];cpu[1]=cpu[0];d=external_engine;d.cpus=cpu;
@@ -202,7 +221,39 @@ int main(void){
  a=external_engine; /* NULL implementation native outer, private non-NULL inner. */
  reset(34);CHECK(xh_engine_compile(&a,&c,&module)==XH_ENGINE_OK);
  CHECK(!strcmp(logbuf,"BOFBOFZCYZCY"));CHECK(!aborts);
- puts("engine-host v2 lifecycle/registry/preflight/sticky/transaction/CPU/format/binding OK");return 0;
+ d=external_engine;d.preflight=preflight_child;d.implementation=&program0;
+ preflight_desc=&d;preflight_config=&c;preflight_module=&module;
+ for(m=1;m<=6;m++){
+  reset(0);preflight_status=(XhEngineStatus)m;
+  CHECK(xh_engine_compile(&d,&c,&module)==preflight_status);
+  CHECK(!strcmp(logbuf,"P")&&preflight_calls==1&&!allocations&&!events&&!published&&!aborts);
+ }
+ reset(0);preflight_status=(XhEngineStatus)99;
+ CHECK(xh_engine_compile(&d,&c,&module)==XH_ENGINE_FAILED);
+ CHECK(!strcmp(logbuf,"P")&&preflight_calls==1&&!allocations&&!events&&!published&&!aborts);
+ reset(0);preflight_status=(XhEngineStatus)-1;
+ CHECK(xh_engine_compile(&d,&c,&module)==XH_ENGINE_FAILED);
+ CHECK(!strcmp(logbuf,"P")&&preflight_calls==1&&!allocations&&!aborts);
+ reset(0);preflight_status=XH_ENGINE_OK;
+ CHECK(xh_engine_compile(&d,&c,&module)==XH_ENGINE_OK);
+ CHECK(!strcmp(logbuf,"PBOFZCY")&&preflight_calls==1&&!allocations&&published==4&&!aborts);
+ reset(0);preflight_nested=1;
+ CHECK(xh_engine_compile(&d,&c,&module)==XH_ENGINE_OK);
+ CHECK(!strcmp(logbuf,"PBOFZCYBOFZCY")&&preflight_calls==1&&!allocations&&!aborts);preflight_nested=0;
+ reset(0);c.cpu_id="missing";
+ CHECK(xh_engine_compile(&d,&c,&module)==XH_ENGINE_UNSUPPORTED);CHECK(!logn&&!preflight_calls);c.cpu_id="synthetic-cpu";
+ reset(0);d.opcode_mask&=~XH_ENGINE_BIT(XH_ENGINE_IR_CONST);
+ CHECK(xh_engine_compile(&d,&c,&module)==XH_ENGINE_UNSUPPORTED);CHECK(!logn&&!preflight_calls);
+ d.opcode_mask=external_engine.opcode_mask;
+ reset(0);d.api_version=2;
+ CHECK(xh_engine_compile(&d,&c,&module)==XH_ENGINE_UNSUPPORTED);CHECK(!logn&&!preflight_calls);d.api_version=XH_ENGINE_API_VERSION;
+ reset(0);c.struct_size--;
+ CHECK(xh_engine_compile(&d,&c,&module)==XH_ENGINE_INVALID);CHECK(!logn&&!preflight_calls);c.struct_size=sizeof(c);
+ reset(0);c.limits.sections=XH_ENGINE_MAX_SECTIONS+1;
+ CHECK(xh_engine_compile(&d,&c,&module)==XH_ENGINE_LIMIT);CHECK(!logn&&!preflight_calls);c.limits.sections=0;
+ reset(0);code[1].type=XH_ENGINE_IR_U32;
+ CHECK(xh_engine_compile(&d,&c,&module)==XH_ENGINE_INVALID);CHECK(!logn&&!preflight_calls);code[1].type=XH_ENGINE_IR_I32;
+ puts("engine-host v3 lifecycle/registry/preflight/sticky/transaction/CPU/format/binding OK");return 0;
 }
 '''
 

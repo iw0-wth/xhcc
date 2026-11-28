@@ -126,4 +126,4 @@ const XhEngineDesc simple32_engine={sizeof(XhEngineDesc),XH_ENGINE_API_VERSION,0
  0x3fe,0x3e,7,XH_ENGINE_CAP_IMPORT|XH_ENGINE_CAP_EXPORT|XH_ENGINE_CAP_ENTRY,
  XH_ENGINE_BIT(XH_ENGINE_OUTPUT_OBJECT),NULL,cpus,2,
  {XH_ENGINE_FORMAT_RAW,XH_ENGINE_CLASS32,XH_ENGINE_ENDIAN_LITTLE,0xff00,0,relocations,1},
- open_engine,compile_function,finalize,close_engine};
+ open_engine,compile_function,finalize,close_engine,NULL};
