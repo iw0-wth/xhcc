@@ -91,7 +91,7 @@ static int finalize(void *ctx) {
  for(k=0;k<c->module->function_count;k++){
   const XhEngineIrFunction *f=&c->module->functions[k];
   memset(&e,0,sizeof(e));e.kind=XH_ENGINE_SYMBOL;e.as.symbol.id=k+1; /* Event IDs are nonzero; IR symbol IDs may be zero/UINT32_MAX. */
-  (void)snprintf(name,sizeof(name),"f_%lu",(unsigned long)f->symbol_id);e.as.symbol.name=name;
+  (void)snprintf(name,sizeof(name),"f_%lu",(unsigned long)f->symbol_id);e.as.symbol.name=f->name?f->name:name;
   e.as.symbol.binding=(f->flags&(XH_ENGINE_IR_FUNCTION_IMPORT|XH_ENGINE_IR_FUNCTION_EXPORT))?XH_ENGINE_BIND_GLOBAL:XH_ENGINE_BIND_LOCAL;
   e.as.symbol.visibility=XH_ENGINE_VIS_DEFAULT;e.as.symbol.type=XH_ENGINE_SYMBOL_FUNC;
   if(!(f->flags&XH_ENGINE_IR_FUNCTION_IMPORT)){

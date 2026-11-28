@@ -39,9 +39,9 @@ static void setup(void) {
     locals0[0]=I; locals1[0]=I; locals2[0]=I;
     blocks0[0]=(XhEngineIrBlock){0,0,6};
     blocks1[0]=(XhEngineIrBlock){0,0,4};
-    funcs[0]=(XhEngineIrFunction){101,XH_ENGINE_IR_FUNCTION_EXPORT,I,0,1,locals0,6,code0,1,blocks0};
-    funcs[1]=(XhEngineIrFunction){202,0,I,1,1,locals1,4,code1,1,blocks1};
-    funcs[2]=(XhEngineIrFunction){303,XH_ENGINE_IR_FUNCTION_IMPORT,I,1,1,locals2,0,0,0,0};
+    funcs[0]=(XhEngineIrFunction){101,XH_ENGINE_IR_FUNCTION_EXPORT,I,0,1,locals0,6,code0,1,blocks0,NULL};
+    funcs[1]=(XhEngineIrFunction){202,0,I,1,1,locals1,4,code1,1,blocks1,NULL};
+    funcs[2]=(XhEngineIrFunction){303,XH_ENGINE_IR_FUNCTION_IMPORT,I,1,1,locals2,0,0,0,0,NULL};
     module=(XhEngineIrModule){XH_ENGINE_IR_VERSION,0,XH_ENGINE_IR_MODULE_HAS_ENTRY,101,3,funcs};
 }
 static void single(const XhEngineIrInstruction *c,uint32_t n,uint32_t ret) {
@@ -74,7 +74,7 @@ static int run(int c) {
     case 1: branch(); break;
     case 2: single(simple,2,I); code0[0]=(XhEngineIrInstruction)INS(LOCAL_GET,I,0); break; /* zero initialized local */
     case 3: single(simple,2,I); code0[0].operand=0x80000000u; break;
-    case 4: module.version=2; break;
+    case 4: module.version=1; break;
     case 5: module.required_features=XH_ENGINE_IR_FEATURE_FLOAT; break;
     case 6: funcs[0].return_type=3; break;
     case 7: code0[0].opcode=999; break;
@@ -156,7 +156,7 @@ static int run(int c) {
             code0[at+6]=(XhEngineIrInstruction)INS(BINARY,I,XH_ENGINE_IR_SUB);
             code0[at+7]=(XhEngineIrInstruction)INS(RETURN,I,0);
         }
-        funcs[0]=(XhEngineIrFunction){101,XH_ENGINE_IR_FUNCTION_EXPORT,I,8,32,locals0,256,code0,32,blocks0};
+        funcs[0]=(XhEngineIrFunction){101,XH_ENGINE_IR_FUNCTION_EXPORT,I,8,32,locals0,256,code0,32,blocks0,NULL};
         for(j=1;j<16;++j){funcs[j]=funcs[0]; funcs[j].symbol_id=101+j;}
         module.function_count=16; break;
     }
@@ -183,6 +183,28 @@ static int run(int c) {
     case 75: {
         static const XhEngineIrInstruction v[]={INS(CONST,U,1),INS(CONST,I,2),INS(DIRECT_CALL,I,303),INS(RETURN,I,0)};
         single(v,4,I); funcs[2].param_count=2;funcs[2].local_count=2;locals2[0]=I;locals2[1]=U;break;
+    }
+    case 76: funcs[0].name="exported";funcs[1].name="local";funcs[2].name="imported";break;
+    case 77: funcs[0].name="";break;
+    case 78: funcs[0].name="exported";funcs[2].name="exported";break;
+    case 79: funcs[0].name="\xc0\xaf";break;
+    case 80: funcs[0].name="\xed\xa0\x80";break;
+    case 81: funcs[0].name="\xf4\x90\x80\x80";break;
+    case 82: funcs[0].name="\xe0\x80\xaf";break;
+    case 83: funcs[0].name="\xf0\x90";break;
+    case 84: funcs[0].name="\x80";break;
+    case 85: funcs[0].name="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab";break;
+    case 86: funcs[0].name="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abc";break;
+    case 87: funcs[0].name="\xe5\x87\xbd\xe6\x95\xb0";break;
+    case 88: funcs[0].name="foo";funcs[1].name="Foo";break;
+    case 89: funcs[0].name="local";funcs[1].name="local";break;
+    case 90: funcs[0].name="\xf0\x90\x80\x80";break;
+    case 91: {
+        XhEngineIrFunction other=funcs[2];
+        XhEngineIrModule tu={XH_ENGINE_IR_VERSION,0,0,0,1,&other};
+        other.symbol_id=999;other.name="shared";
+        if(xh_engine_ir_validate(&tu,0)!=XH_ENGINE_IR_OK)return 6;
+        funcs[0].name="shared";break;
     }
     default:return 2;
     }
@@ -256,6 +278,10 @@ class EngineIr(unittest.TestCase):
 
     def test_valid_forward_import_calls_blocks_zero_locals_and_limits(self):
         self.check([0, 1, 2, 3, 57, 58, 59, 60, 61, 70, 71, 74], 0)
+
+    def test_optional_utf8_names_and_module_uniqueness(self):
+        self.check([76, 85, 87, 88, 90, 91], 0)
+        self.check([77, 78, 79, 80, 81, 82, 83, 84, 86, 89], 1)
 
     def test_unsupported_versions_features_types_operations_and_flags(self):
         self.check([4, 5, 6, 7, 8, 9, 10, 11, 52, 65, 66, 67, 68], 2)

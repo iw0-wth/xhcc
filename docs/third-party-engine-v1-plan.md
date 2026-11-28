@@ -1,6 +1,6 @@
 # 第三方架构级引擎 V1：合同与验收
 
-状态：源码 SDK、中立 IR、通用 ELF writer 和有界外部引擎程序运行时已实现。独立 generic host 的固定 Wasm 双 ISA 包验收通过；主 compiler/package/CLI 尚未接入，第一阶段整体仍未完成。现有配置包不等于第三方架构级引擎；新增头文件或回调也不构成最终验收。
+状态：源码 SDK、中立 IR、通用 ELF writer 和有界外部引擎程序运行时已实现。固定 Wasm 双 ISA 包验收通过，主 compiler/package/CLI 已接通有界 C 整数子集的对象编译；三编译应用跨 TU 与 xhccm 配方测试通过。新 ISA 的生产链接器、完整 C/ABI 覆盖及旧后端全面迁移仍未完成，不能据此称全部引擎已彻底外置。现有配置包不等于第三方架构级引擎；新增头文件或回调也不构成最终验收。
 
 ## 必须达成的最终条件
 
@@ -18,7 +18,7 @@
 
 当前接口见 [中立函数 IR](../include/xh_engine_ir.h) 和 [引擎宿主合同](../include/xh_engine.h)。它们是开发中的 V1，不是跨版本稳定 ABI 承诺。
 
-开发中 API3 已补齐 implementation 绑定、section 属性、symbol binding/visibility、对象 format descriptor、CPU 表预检和事务前资源钩子，并已实现 ISA 无关的 ELF32 little-endian RELA 事务 writer。它仍不是任意对象格式/ABI 的完整实现；现有 compiler/package/CLI 尚未转到新合同。
+开发中 API3 已补齐 implementation 绑定、section 属性、symbol binding/visibility、对象 format descriptor、CPU 表预检和事务前资源钩子，并已实现 ISA 无关的 ELF32 little-endian RELA 事务 writer。它仍不是任意对象格式/ABI 的完整实现；主 compiler/package/CLI 通过独立分支使用新合同，原内置目标继续保留旧通路。
 
 ## 独立引擎验收样例
 
@@ -39,9 +39,9 @@ API2 阶段已执行独立标准对象闭环：真实 simple32 引擎与通用 w
 
 ## 阶段 B：固定宿主，外部引擎程序
 
-开发中 API2 已补齐 program context 绑定、section 属性、symbol binding/visibility 和 object format metadata，避免注册多个包时依赖全局状态。有界引擎程序解释器及严格 loader 已实现，复用阶段 A 的 IR、服务、对象事件和错误合同；具体 wire 与验收边界见[引擎程序 V1 规范](engine-program-wire-v1.md)。独立 generic host 已完成固定 Wasm 加载双 ISA 外包验收，主 compiler/package/CLI 派发仍未接入。引擎包携带版本化程序及资源，包含验证过的指令选择、合法化、ABI lowering、编码和 relocation 逻辑。
+开发中 API2 已补齐 program context 绑定、section 属性、symbol binding/visibility 和 object format metadata，避免注册多个包时依赖全局状态。有界引擎程序解释器及严格 loader 已实现，复用阶段 A 的 IR、服务、对象事件和错误合同；具体 wire 与验收边界见[引擎程序 V1 规范](engine-program-wire-v1.md)。独立 generic host 和三个编译应用已完成固定 Wasm 加载双 ISA 外包的受限对象编译验收。主 CLI 的真实 C 符号在跨 TU 中不依赖相同数值 ID；新架构链接执行使用独立测试消费者，xhlinker 尚未支持这些 ISA。引擎包携带版本化程序及资源，包含验证过的指令选择、合法化、ABI lowering、编码和 relocation 逻辑。
 
-首个执行模型采用固定宽度指令、U32 寄存器、私有有界内存、包内调用深度与共享 fuel；只能读取受检 IR/配置字段及发射受 guard 检查的对象事件，不能调用任意 native 函数或访问文件。ISA 的宽度、偏移、prologue/call/return 和 encoding 均由包程序决定，宿主不识别 simple32 opcode 或 CPU 名字。最终还需第二个独立 ISA 的同宿主验收，防止 VM 实际写死为首个实验架构。
+首个执行模型采用固定宽度指令、U32 寄存器、私有有界内存、包内调用深度与共享 fuel；只能读取受检 IR/配置字段及发射受 guard 检查的对象事件，不能调用任意 native 函数或访问文件。ISA 的宽度、偏移、prologue/call/return 和 encoding 均由包程序决定，宿主不识别 simple32 opcode 或 CPU 名字。第二个独立 word32 ISA 的同宿主验收已通过，防止 VM 实际写死为首个实验架构；这不扩大已声明的 IR 与 C 子集。
 
 必须验证内存、指令燃料、循环/调用深度、事件数量和输出长度上限，禁止任意主机文件或内存访问。加载失败不得产生半个对象；程序不能绕过能力校验。两种 CPU、新 ISA、跨对象执行的同一套验收必须在宿主 SHA 不变时再次通过。
 

@@ -6,6 +6,9 @@ The resulting data still requires the C loader's independent validation.
 from __future__ import annotations
 import struct
 
+NEUTRAL_IR_VERSION = 2
+QUERY_EPOCH = 2
+
 OPS = {name: i + 1 for i, name in enumerate((
     'LI MOV ADD SUB MUL AND OR XOR SHL SHR CMP JMP JCC CALL RET TRAP '
     'LOAD STORE IRGET CONFIGGET COUNTER BUF LABEL FIXUP EVENT MEM FORMAT').split())}
@@ -107,7 +110,7 @@ class ProgramBuilder:
                   words(x for row in self.relocations for x in row),bytes(strings),
                   words(procs),words(abi),words(code),self.rodata]
         header=[0]*64
-        header[:20]=[0x50454858,1,256,0,3,1,1,0,16,len(self.instructions),
+        header[:20]=[0x50454858,1,256,0,3,NEUTRAL_IR_VERSION,QUERY_EPOCH,0,16,len(self.instructions),
                      len(self.procedures),len(self.cpus),len(self.relocations),3,
                      *entries,0xffffffff,0xffffffff,0]
         data=bytearray(256)

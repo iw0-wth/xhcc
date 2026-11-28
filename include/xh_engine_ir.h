@@ -11,7 +11,8 @@ extern "C" {
  * The caller owns every object and array, which remain immutable throughout
  * validation/execution. No CType, Token, allocator or compiler state is used.
  */
-#define XH_ENGINE_IR_VERSION 1u
+#define XH_ENGINE_IR_VERSION 2u
+#define XH_ENGINE_IR_MAX_NAME_BYTES 64u
 #define XH_ENGINE_IR_MAX_FUNCTIONS 16u
 #define XH_ENGINE_IR_MAX_PARAMS 8u
 #define XH_ENGINE_IR_MAX_LOCALS 32u
@@ -80,6 +81,7 @@ typedef struct XhEngineIrFunction {
     const XhEngineIrInstruction *code;
     uint32_t block_count;
     const XhEngineIrBlock *blocks;
+    const char *name; /* NULL or unique 1..64 byte, NUL-terminated valid UTF-8. */
 } XhEngineIrFunction;
 
 typedef struct XhEngineIrModule {
@@ -106,6 +108,9 @@ typedef struct XhEngineIrError {
 } XhEngineIrError;
 
 /* Contract:
+ * - Optional names are borrowed immutable NUL-terminated UTF-8 strings of
+ *   1..MAX_NAME_BYTES bytes; all non-NULL names in one module are unique.
+ *   Empty/invalid/duplicate names are MALFORMED. NULL means anonymous.
  * - Every non-parameter local is zero initialized by the executing engine.
  * - Modules contain at least one function. Entry, when present, identifies an
  *   exported definition; without MODULE_HAS_ENTRY, entry_symbol_id is zero.

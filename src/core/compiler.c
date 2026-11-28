@@ -29,6 +29,12 @@
 #include "xh_target_rules.h"
 #include "xh_source_reader.h"
 #include "xh_pp_stream.h"
+#include "xh_package.h"
+#include "xh_engine_program.h"
+#include "xh_engine_c_adapter.h"
+#include "xh_engine_object.h"
+#include <stdlib.h>
+#include <string.h>
 #endif
 /* Note: <stdio.h> intentionally NOT included - all file I/O goes through
  * fs_read_file/fs_write_file (flash_fs abstraction) to avoid pulling in
@@ -1766,6 +1772,8 @@ typedef struct {
     FsSpool spool;
     XhSourceReader reader;
     unsigned char window[XH_SOURCE_WINDOW_DEFAULT];
+    int (*consume)(void *context, const AstNode *ast);
+    void *consumer_context;
 } XhFrontendStream;
 
 static int frontend_spool_sink(void *context, const char *data, int count) {
@@ -1892,7 +1900,11 @@ int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
 #if defined(XHCC) && ARKCC_BACKEND_ARM
     arm_set_target_features(0,0);
 #endif
-    if (opts->cpu && (!opts->target || ark_streq(opts->target,"arm"))) {
+    if (opts->cpu &&
+#ifdef XHCC
+        !opts->program_engine &&
+#endif
+        (!opts->target || ark_streq(opts->target,"arm"))) {
         const CpuInfo *cpu = cpu_lookup(opts->cpu);
         if (!cpu) {
             diag_tool(DIAG_SEV_ERROR, "arkcc",
@@ -1972,6 +1984,9 @@ int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
      * says so here and stdarg.h picks one walk.  Deliberately left
      * undefined for the 8-byte-slot targets: their preprocessed text stays
      * byte-identical, which is what the C-side tests compare against. */
+#ifdef XHCC
+    if (!opts->program_engine)
+#endif
     {
         const ArkBackend *vbe = opts->target ? ark_backend_find(opts->target)
                                              : ark_backend_default();
@@ -2028,7 +2043,7 @@ int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
     }
 
 #ifdef XHCC
-    {
+    if (!opts->program_engine) {
         const ArkBackend *vbe=opts->target?ark_backend_find(opts->target):ark_backend_default();
         const XhTargetDescriptor *td=vbe?xh_target_rules_get(vbe->name):0;
         if(!td)return ARK_ERR_ARG;
@@ -2097,10 +2112,18 @@ int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
      * is expanded: headers (stdatomic.h first among them) need to know whether
      * the target has the ARM PRIMASK critical section, and the armcc
      * compatibility macros must not claim an ARM target for x86/RISC-V output. */
+#ifdef XHCC
+    if (opts->program_engine) preproc_set_program_target(opts->target, opts->cpu);
+    else
+#endif
     {
         const ArkBackend *tbe = opts->target ? ark_backend_find(opts->target)
                                              : ark_backend_default();
-        preproc_set_target(tbe ? tbe->name : "arm");
+        if (!tbe) {
+            diag_tool(DIAG_SEV_ERROR, "arkcc", "unknown target %sq", opts->target,0,0,0,0,0);
+            return ARK_ERR_ARG;
+        }
+        preproc_set_target(tbe->name);
     }
 #ifdef XHCC
     {
@@ -2288,6 +2311,15 @@ int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
 #endif
     }
 
+#ifdef XHCC
+    if (opts->program_engine) {
+        type_set_ptr_size(4);
+        type_set_long_size(4);
+        g_irgen_armcc_asm=0; g_irgen_native_asm=0; g_irgen_arm_asm_immediates=0;
+        g_ir_va_slot_region=0; g_ir_vararg_words=0;
+        irgen_set_64bit_slots(0); irgen_set_slot64_ptrs(0); irgen_set_complex_words(4);
+    } else {
+#endif
     be = opts->target ? ark_backend_find(opts->target) : ark_backend_default();
     if (!be) {
         diag_tool(DIAG_SEV_ERROR, "arkcc", "unknown target %sq",
@@ -2335,6 +2367,9 @@ int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
 #else
     irgen_set_complex_words(ark_streq(be->name, "c") ? 1 : 4);
 #endif
+#ifdef XHCC
+    }
+#endif
     /* #pragma pack is applied by the lexer at the position it appears, so the
      * parser must start from the default alignment no matter what the
      * preprocessor (or a previous translation unit) left behind. */
@@ -2373,6 +2408,7 @@ int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
      * image; with the switches off (the default) not one instruction runs. */
     pipeline_run_ast(ast);
 #ifdef XHCC
+    if (stream->consume) return stream->consume(stream->consumer_context, ast);
     if(opts->syntax_only)return ARK_OK;
 #endif
     {
@@ -2445,6 +2481,142 @@ int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
 }
 #endif
 
+#ifdef XHCC
+/* External programs use a bounded, explicitly owned heap, independent of the
+ * frontend arena. The alignment header is private to this matched service. */
+typedef struct { size_t live, peak; } XhProgramHeap;
+typedef struct { void *base; size_t bytes; } XhProgramAllocation;
+#define XH_PROGRAM_HEAP_MAX 1048576u
+static void *program_alloc(void *user, size_t bytes, size_t alignment) {
+    XhProgramHeap *heap=(XhProgramHeap *)user;
+    unsigned char *base; uintptr_t address; XhProgramAllocation *header;
+    if (!bytes || bytes>262144u || !alignment || (alignment&(alignment-1)) ||
+        alignment>XH_ENGINE_MAX_ALIGNMENT || bytes>XH_PROGRAM_HEAP_MAX-heap->live) return 0;
+    if (alignment<sizeof(void *)) alignment=sizeof(void *);
+    base=(unsigned char *)malloc(bytes+alignment-1+sizeof(*header));
+    if (!base) return 0;
+    address=((uintptr_t)(base+sizeof(*header))+alignment-1)&~(uintptr_t)(alignment-1);
+    header=(XhProgramAllocation *)(address-sizeof(*header));
+    header->base=base; header->bytes=bytes;
+    heap->live+=bytes; if(heap->live>heap->peak)heap->peak=heap->live;
+    return (void *)address;
+}
+static void program_free(void *user, void *pointer, size_t bytes, size_t alignment) {
+    XhProgramHeap *heap=(XhProgramHeap *)user; XhProgramAllocation *header;
+    (void)bytes; (void)alignment;
+    if (!pointer) return;
+    header=(XhProgramAllocation *)((unsigned char *)pointer-sizeof(*header));
+    heap->live-=header->bytes; free(header->base);
+}
+static void *program_c_alloc(void *user, size_t bytes) {return program_alloc(user,bytes,8);}
+static void program_c_free(void *user, void *pointer) {program_free(user,pointer,0,0);}
+static void program_diag(void *user, uint32_t code, const char *message) {
+    (void)user; (void)code;
+    diag_tool(DIAG_SEV_ERROR,"xhcc engine","%s",message,0,0,0,0,0);
+}
+typedef struct {
+    const ArkOptions *opts;
+    const XhEngineDesc *desc;
+    XhEngineConfig config;
+    XhEngineObject *object;
+    XhProgramHeap *heap;
+} XhProgramConsumer;
+static int program_consume(void *context, const AstNode *ast) {
+    XhProgramConsumer *consumer=(XhProgramConsumer *)context;
+    XhEngineIrModule module; XhEngineCModule *owner=0;
+    XhEngineCDiagnostic diagnostic; XhEngineStatus status;
+    XhEngineCServices services={consumer->heap,program_c_alloc,program_c_free};
+    int rc=ARK_ERR_IRGEN;
+    if (!xh_engine_c_adapt(ast,&module,&owner,&services,&diagnostic)) {
+        DiagLoc loc={consumer->opts->input_path,diagnostic.line,diagnostic.column};
+        diag_report_msg(DIAG_SEV_ERROR,&loc,"program C adapter: %s",diagnostic.message,0,0);
+        return ARK_ERR_IRGEN;
+    }
+    if (consumer->opts->syntax_only) rc=ARK_OK;
+    else {
+        status=xh_engine_compile(consumer->desc,&consumer->config,&module);
+        if (status==XH_ENGINE_OK) rc=ARK_OK;
+        else program_diag(0,(uint32_t)status,"program compilation rejected by engine contract");
+    }
+    xh_engine_c_module_destroy(owner);
+    return rc;
+}
+static int compile_program_package(const ArkOptions *opts) {
+    const XhPackageProgram *package=xh_package_program();
+    XhProgramHeap heap={0,0}; XhEngineProgram *program=0;
+    XhEngineServices services={&heap,program_alloc,program_free,program_diag};
+    XhProgramConsumer consumer; XhFrontendStream stream={0};
+    unsigned char *wire=0,*output=0; const XhEngineDesc *desc;
+    int size,rc=ARK_ERR_ARG; uint32_t i; size_t capacity;
+    memset(&consumer,0,sizeof consumer);
+    if (!package || !opts->input_path || opts->preprocess_only || opts->emit_asm ||
+        (!opts->compile_only&&!opts->syntax_only) || opts->private_object || opts->link_mode ||
+        opts->ipo_mode || opts->obj_ir || opts->lto_link || opts->partial_link ||
+        opts->vector_table || opts->split_sections || opts->debug_info ||
+        opts->scatter_file || opts->linker_script || is_asm_input(opts->input_path)) {
+        program_diag(0,0,"program engine supports C -c or -fsyntax-only only; assembly, linking and execution are unsupported");
+        return ARK_ERR_ARG;
+    }
+    if (!opts->syntax_only && opts->output_path && ark_streq(opts->output_path,"-")) {
+        program_diag(0,0,"program ELF output requires a file path"); return ARK_ERR_ARG;
+    }
+    size=fs_file_size(package->path);
+    if(size<=0 || size>262144) {program_diag(0,0,"invalid or oversized program package file");goto done;}
+    wire=(unsigned char *)program_alloc(&heap,(size_t)size,8);
+    if(!wire || fs_read_range(package->path,0,wire,(uint32_t)size)!=size) {
+        program_diag(0,0,"cannot read program package");rc=ARK_ERR_IO;goto done;
+    }
+    if(xh_engine_program_load(wire,(size_t)size,&services,&program)!=XH_ENGINE_OK) {
+        program_diag(0,0,"invalid program package");goto done;
+    }
+    program_free(&heap,wire,0,0);wire=0;
+    desc=xh_engine_program_descriptor(program);
+    /* Package target is an opaque tool identity; desc.name identifies the
+     * engine implementation, not an ISA target string. Bind through the
+     * selected resource, scalar32 model, numeric ABI and declared CPU list. */
+    if(!desc || !opts->target || !ark_streq(opts->target,package->target) ||
+       desc->model.byte_bits!=8 || desc->model.pointer_bytes!=4 ||
+       desc->model.scalar_bits!=32 || desc->model.word_bytes!=4 ||
+       desc->model.little_endian!=1 ||
+       xh_engine_program_abi_id(program)!=package->abi_id) {
+        program_diag(0,0,"program model or numeric ABI does not match package metadata");goto done;
+    }
+    for(i=0;i<desc->cpu_count;i++)if(opts->cpu&&ark_streq(opts->cpu,desc->cpus[i].cpu_id))break;
+    if(i==desc->cpu_count) {program_diag(0,0,"selected CPU is not declared by program");goto done;}
+    if(desc->format.kind!=XH_ENGINE_FORMAT_ELF32_RELA ||
+       desc->format.object_class!=XH_ENGINE_CLASS32 || desc->format.endian!=XH_ENGINE_ENDIAN_LITTLE) {
+        program_diag(0,0,"program -c requires ELF32 little-endian RELA; RAW is unsupported");goto done;
+    }
+    consumer.opts=opts;consumer.desc=desc;consumer.heap=&heap;
+    consumer.config.struct_size=sizeof consumer.config;consumer.config.api_version=XH_ENGINE_API_VERSION;
+    consumer.config.target_model=desc->model;consumer.config.cpu_id=opts->cpu;
+    consumer.config.output_profile=XH_ENGINE_OUTPUT_OBJECT;consumer.config.services=services;
+    if(!opts->syntax_only) {
+        capacity=xh_engine_program_object_capacity(program);
+        if(capacity>XH_ENGINE_OBJECT_MAX_OUTPUT)capacity=XH_ENGINE_OBJECT_MAX_OUTPUT;
+        if(!capacity || !(output=(unsigned char *)program_alloc(&heap,capacity,8)) ||
+           xh_engine_object_open(&desc->format,&services,output,capacity,&consumer.object)!=XH_ENGINE_OK) {
+            program_diag(0,0,"cannot allocate bounded program ELF output");rc=ARK_ERR_IO;goto done;
+        }
+        consumer.config.sink=xh_engine_object_sink(consumer.object);
+    }
+    mem_pool_reset();
+    stream.consume=program_consume;stream.consumer_context=&consumer;
+    rc=ark_frontend_unit_impl(opts,0,0,0,&stream);
+    if(rc==ARK_OK&&!opts->syntax_only) {
+        char path[512];const char *target=opts->output_path;
+        if(!target) {if(derive_output(opts->input_path,path,sizeof path,".o")) {rc=ARK_ERR_ARG;goto done;}target=path;}
+        rc=write_binary(target,output,(int)xh_engine_object_size(consumer.object));
+    }
+done:
+    diag_clear_source_provider();xh_source_close(&stream.reader);fs_spool_destroy(&stream.spool);
+    xh_engine_object_close(consumer.object);program_free(&heap,output,0,0);
+    xh_engine_program_release(program);program_free(&heap,wire,0,0);
+    if(opts->memory_report)ark_log("[xhcc] program requested heap peak %lu/%lu B (excludes allocation headers, runtime and frontend arena)\n",(unsigned long)heap.peak,(unsigned long)XH_PROGRAM_HEAP_MAX);
+    return rc;
+}
+#endif
+
 #if ARKCC_FEATURE_SCATTER
 /* Pointers the scatter/-T bridge installed into g_config on the previous call.
  * Non-NULL means "this value is ours, not the embedding's": the next call that
@@ -2458,6 +2630,9 @@ int ark_compile(const ArkOptions *opts) {
     const ArkBackend *be;
 
     if (!opts) return ARK_ERR_ARG;
+#ifdef XHCC
+    if (opts->program_engine) return compile_program_package(opts);
+#endif
 #if defined(XHCC) && ARKCC_BACKEND_X86_64
     g_xhcc_use_sysv_abi_plan=opts->use_sysv_abi_plan;
 #endif

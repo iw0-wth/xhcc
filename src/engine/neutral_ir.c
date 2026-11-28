@@ -11,6 +11,36 @@ static XhEngineIrStatus fail(XhEngineIrError *e, XhEngineIrStatus status,
     return status;
 }
 
+static int valid_name(const char *name) {
+    const unsigned char *s = (const unsigned char *)name;
+    uint32_t len = 0, i = 0, j, n, c, v, min;
+    if (!name) return 1;
+    while (len <= XH_ENGINE_IR_MAX_NAME_BYTES && s[len]) ++len;
+    if (!len || len > XH_ENGINE_IR_MAX_NAME_BYTES) return 0;
+    while (i < len) {
+        c = s[i++];
+        if (c < 128) continue;
+        if (c >= 0xc2 && c <= 0xdf) { n = 1; v = c & 31; min = 128; }
+        else if (c >= 0xe0 && c <= 0xef) { n = 2; v = c & 15; min = 2048; }
+        else if (c >= 0xf0 && c <= 0xf4) { n = 3; v = c & 7; min = 65536; }
+        else return 0;
+        if (n > len - i) return 0;
+        for (j = 0; j < n; ++j) {
+            c = s[i++];
+            if ((c & 0xc0) != 0x80) return 0;
+            v = (v << 6) | (c & 63);
+        }
+        if (v < min || v > 0x10ffff || (v >= 0xd800 && v <= 0xdfff)) return 0;
+    }
+    return 1;
+}
+
+static int same_name(const char *a, const char *b) {
+    if (!a || !b) return 0;
+    while (*a && *a == *b) { ++a; ++b; }
+    return *a == *b;
+}
+
 static int scalar(uint32_t type) {
     return type == XH_ENGINE_IR_I32 || type == XH_ENGINE_IR_U32;
 }
@@ -54,8 +84,10 @@ XhEngineIrStatus xh_engine_ir_validate(const XhEngineIrModule *m,
             (!!fn->block_count != !!fn->blocks)) BAD(XH_ENGINE_IR_MALFORMED);
         for (j = 0; j < fn->local_count; ++j)
             if (!scalar(fn->local_types[j])) BAD(XH_ENGINE_IR_UNSUPPORTED);
+        if (!valid_name(fn->name)) BAD(XH_ENGINE_IR_MALFORMED);
         for (j = 0; j < f; ++j)
-            if (m->functions[j].symbol_id == fn->symbol_id) BAD(XH_ENGINE_IR_MALFORMED);
+            if (m->functions[j].symbol_id == fn->symbol_id ||
+                same_name(m->functions[j].name, fn->name)) BAD(XH_ENGINE_IR_MALFORMED);
         if (fn->flags & XH_ENGINE_IR_FUNCTION_IMPORT) {
             if (fn->code_count || fn->block_count || fn->local_count != fn->param_count)
                 BAD(XH_ENGINE_IR_MALFORMED);

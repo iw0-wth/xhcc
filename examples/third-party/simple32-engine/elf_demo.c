@@ -25,11 +25,11 @@ static const XhEngineIrInstruction bridge_code[]={I(LOCAL_GET,I32,0),I(DIRECT_CA
 static const XhEngineIrInstruction inc_code[]={I(LOCAL_GET,I32,0),I(CONST,I32,1),I(BINARY,I32,XH_ENGINE_IR_ADD),I(RETURN,I32,0)};
 static const XhEngineIrBlock three={0,0,3},four={0,0,4};
 static const XhEngineIrFunction caller_functions[]={
- {1,XH_ENGINE_IR_FUNCTION_EXPORT,T,0,0,NULL,3,main_code,1,&three},
- {2,0,T,1,1,parameter,3,bridge_code,1,&three},
- {3,XH_ENGINE_IR_FUNCTION_IMPORT,T,1,1,parameter,0,NULL,0,NULL}};
+ {1,XH_ENGINE_IR_FUNCTION_EXPORT,T,0,0,NULL,3,main_code,1,&three,NULL},
+ {2,0,T,1,1,parameter,3,bridge_code,1,&three,NULL},
+ {3,XH_ENGINE_IR_FUNCTION_IMPORT,T,1,1,parameter,0,NULL,0,NULL,NULL}};
 static const XhEngineIrFunction callee_functions[]={
- {3,XH_ENGINE_IR_FUNCTION_EXPORT,T,1,1,parameter,4,inc_code,1,&four}};
+ {3,XH_ENGINE_IR_FUNCTION_EXPORT,T,1,1,parameter,4,inc_code,1,&four,NULL}};
 static const XhEngineIrModule caller={XH_ENGINE_IR_VERSION,0,XH_ENGINE_IR_MODULE_HAS_ENTRY,1,3,caller_functions};
 static const XhEngineIrModule callee={XH_ENGINE_IR_VERSION,0,0,0,1,callee_functions};
 static void build(const char *path,const char *cpu,const XhEngineIrModule *module) {
@@ -59,8 +59,18 @@ static void build(const char *path,const char *cpu,const XhEngineIrModule *modul
  printf("%s: %lu bytes, allocations=%u frees=%u peak=%lu\n",path,(unsigned long)size,memory.allocs,memory.frees,(unsigned long)memory.peak);
 }
 int main(int argc,char **argv) {
- REQUIRE(argc==5);
+ XhEngineIrFunction named_functions[3],named_definition=callee_functions[0];
+ XhEngineIrModule named_caller=caller,named_callee=callee;
+ REQUIRE(argc==5 || argc==9);
  build(argv[1],"simple32-base",&caller);build(argv[2],"simple32-base",&callee);
  build(argv[3],"simple32-fast",&caller);build(argv[4],"simple32-fast",&callee);
+ if(argc==9){
+  memcpy(named_functions,caller_functions,sizeof(named_functions));
+  named_functions[0].name="entry";named_functions[1].name="bridge";named_functions[2].name="increment";
+  named_definition.symbol_id=77;named_definition.name="increment";
+  named_caller.functions=named_functions;named_callee.functions=&named_definition;
+  build(argv[5],"simple32-base",&named_caller);build(argv[6],"simple32-base",&named_callee);
+  build(argv[7],"simple32-fast",&named_caller);build(argv[8],"simple32-fast",&named_callee);
+ }
  return 0;
 }

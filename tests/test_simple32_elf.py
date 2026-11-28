@@ -113,7 +113,7 @@ class Simple32ElfTests(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout+p.stderr)
         return p.stdout
 
-    def inspect(self, path, caller):
+    def inspect(self, path, caller, named_fixture=False):
         data = path.read_bytes()
         elf = ELFFile(io.BytesIO(data))
         self.assertEqual(elf.elfclass, 32)
@@ -131,6 +131,8 @@ class Simple32ElfTests(unittest.TestCase):
         syms = list(symtab.iter_symbols())
         expected = {'f_1': ('STB_GLOBAL', True), 'f_2': ('STB_LOCAL', True),
                     'f_3': ('STB_GLOBAL', False)} if caller else {'f_3': ('STB_GLOBAL', True)}
+        names={'f_1':'entry','f_2':'bridge','f_3':'increment'} if named_fixture else {n:n for n in ['f_1','f_2','f_3']}
+        expected={names[n]:v for n,v in expected.items()}
         named = {s.name: s for s in syms if s.name}
         self.assertEqual(set(named), set(expected))
         for index, symbol in enumerate(syms):
@@ -160,18 +162,18 @@ class Simple32ElfTests(unittest.TestCase):
                 self.assertEqual(struct.unpack_from('<i', rela.data(), len(relocs)*12+8)[0], 0)
                 ref = syms[r['r_info_sym']]
                 offset = r['r_offset']
-                owner = named['f_1'] if ref.name == 'f_2' else named['f_2']
+                owner = named[names['f_1']] if ref.name == names['f_2'] else named[names['f_2']]
                 self.assertLessEqual(owner['st_value']+4, offset-1)
                 self.assertLessEqual(offset+4, owner['st_value']+owner['st_size'])
                 self.assertEqual(text.data()[offset-1], 0x60)
                 self.assertEqual(text.data()[offset:offset+4], bytes(4))
                 relocs.append((offset, ref, r['r_addend']))
-            self.assertEqual([r[1].name for r in relocs], ['f_2', 'f_3'])
+            self.assertEqual([r[1].name for r in relocs], [names['f_2'], names['f_3']])
         else:
             self.assertTrue(rela is None or rela.num_relocations() == 0)
         return {'text': text.data(), 'symbols': named, 'relocs': relocs}
 
-    def link(self, objects):
+    def link(self, objects, entry_name='f_1'):
         """Fixture-only static link; LOCAL resolves in origin, GLOBAL by name."""
         image, bases, globals_, functions = bytearray(), [], {}, {}
         imports = exports = 0
@@ -199,7 +201,7 @@ class Simple32ElfTests(unittest.TestCase):
                     target = globals_[ref.name]
                 struct.pack_into('<I', image, base+offset, target+addend)
         self.assertEqual((imports, exports), (1, 2))
-        return image, functions, globals_['f_1']
+        return image, functions, globals_[entry_name]
 
     def run_model(self, mode):
         out = self.out/mode
@@ -213,23 +215,23 @@ class Simple32ElfTests(unittest.TestCase):
         args += ['-std=c99', '-O1', '-Wall', '-Wextra', '-Werror', '-Iinclude',
                  *SOURCES, '-o', executable]
         self.command(args)
-        paths = [out/(name+'.o') for name in ('base-caller', 'base-callee', 'fast-caller', 'fast-callee')]
+        paths = [out/(name+'.o') for name in ('base-caller', 'base-callee', 'fast-caller', 'fast-callee','named-base-caller','named-base-callee','named-fast-caller','named-fast-callee')]
         run = [WASMTIME, 'run', '--dir=.', executable.relative_to(ROOT)] if mode == 'wasi' else [executable]
         log = self.command([*run, *[p.relative_to(ROOT) for p in paths]])
-        self.assertEqual(log.count('allocations='), 4)
+        self.assertEqual(log.count('allocations='), 8)
         other = self.out/('wasi' if mode == 'native' else 'native')
         if other.is_dir():
             for path in paths:
                 self.assertEqual(path.read_bytes(), (other/path.name).read_bytes(),
                                  'native/WASI ELF bytes must match')
-        objects = [self.inspect(path, i % 2 == 0) for i, path in enumerate(paths)]
+        objects = [self.inspect(path, i % 2 == 0, i >= 4) for i, path in enumerate(paths)]
         self.assertNotEqual(objects[0]['text'], objects[2]['text'])
         self.assertNotEqual(objects[1]['text'], objects[3]['text'])
-        for cpu, fast in ((0, False), (2, True)):
+        for cpu, fast in ((0, False), (2, True), (4, False), (6, True)):
             for pair in (objects[cpu:cpu+2], list(reversed(objects[cpu:cpu+2]))):
-                image, functions, entry = self.link(pair)
+                image, functions, entry = self.link(pair, 'entry' if cpu >= 4 else 'f_1')
                 self.assertEqual(execute_fixture(image, functions, entry, fast), 42)
-        print(f'{mode}: 4 actual ELF32 RELA objects, machine=0xff00 type=7; '
+        print(f'{mode}: 8 actual ELF32 RELA objects (anonymous and named IDs 3/77), machine=0xff00 type=7; '
               'direct ELF import=1 export=2 per CPU; base=42 fast=42 (both link orders)')
 
     def test_native(self):

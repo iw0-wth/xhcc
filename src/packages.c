@@ -22,6 +22,7 @@ typedef struct {
   char id[64], tools[128], target[32], cpu[32], abi[32], module[128],
       include[128];
   char dialect[16], options[128], engine[32], encoding[128], selection[128], templates[128], object[128], relocations[128], cpus[128], target_description[128], aggregate[128];
+  char program[128];
   int version;
   char protocol[32], protocol_major[8], protocol_minor[8], min_host_minor[8];
   char requires[512], entry[32], adapter[128], backend[128];
@@ -30,6 +31,31 @@ typedef struct {
 } Package;
 static Package packages[PACKAGE_CAP];
 static char include_path[PATH_CAP];
+static XhPackageProgram program_config;
+static int program_active;
+const XhPackageProgram *xh_package_program(void) {
+  return program_active ? &program_config : 0;
+}
+static int opaque_name(const char *s) {
+  const unsigned char *p = (const unsigned char *)s;
+  if (!*p) return 0;
+  for (; *p; ++p)
+    if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') ||
+          (*p >= '0' && *p <= '9') || *p == '_' || *p == '-' || *p == '.')) return 0;
+  return strcmp(s,".") && strcmp(s,"..");
+}
+static int engine_abi(const char *s, uint32_t *id) {
+  uint32_t value = 0;
+  if (strncmp(s,"engine:",7) || !s[7]) return 0;
+  for (s += 7; *s; ++s) {
+    unsigned digit = (unsigned char)*s - (unsigned)'0';
+    if (digit > 9 || value > (UINT32_MAX - digit) / 10) return 0;
+    value = value * 10 + digit;
+  }
+  if (id) *id = value;
+  return 1;
+}
+static int has_tool(const char *list, const char *tool);
 static char *trim(char *s) {
   char *end;
   while (*s == ' ' || *s == '\t')
@@ -57,7 +83,7 @@ static int safe_relative(const char *s) {
   return 1;
 }
 static int package_requirements(const Package *pkg) {
-  static const char *supported[]={"abi.plan-small-mixed.v1","abi.plan-mixed-pair.v1","abi.plan-int-pair.v1","abi.plan-small-sse-struct.v1","abi.plan-small-int-struct.v2","abi.plan-small-int-struct.v1","abi.plan-scalar.v1","abi.plan-record.v1","semantic.selector.v1","abi.decision.v1","cpu.descriptor.v1","target.descriptor.v1","relocation.vm.v1","object.descriptor.v1","codegen.templates.v1","package.options.v1","encoding.fields.v1","selection.profile.v3","selection.scalar32.v1","selection.scalar32.v2","object.elf32","object.elf64",0};
+  static const char *supported[]={"abi.plan-small-mixed.v1","abi.plan-mixed-pair.v1","abi.plan-int-pair.v1","abi.plan-small-sse-struct.v1","abi.plan-small-int-struct.v2","abi.plan-small-int-struct.v1","abi.plan-scalar.v1","abi.plan-record.v1","semantic.selector.v1","abi.decision.v1","cpu.descriptor.v1","target.descriptor.v1","relocation.vm.v1","object.descriptor.v1","codegen.templates.v1","package.options.v1","encoding.fields.v1","selection.profile.v3","selection.scalar32.v1","selection.scalar32.v2","object.elf32","object.elf64","engine.program.v1","engine.ir.scalar32.v1",0};
   const char *p=pkg->requires;
   while(*p){const char *end=strchr(p,',');size_t n=end?(size_t)(end-p):strlen(p);int i,known=0;size_t k;
     if(!n||n>=96||p[0]<'a'||p[0]>'z')goto invalid;
@@ -77,6 +103,23 @@ static int package_target(const Package *p) {
   static const struct {const char *target,*abi;} descriptors[]={
     {"arm","aapcs-soft"},{"riscv32","ilp32"},{"x86","sysv-ilp32"},{"x86_64","sysv-lp64"},{"c","host-c"}};
   unsigned i;
+  if (!strcmp(p->engine,"program-v1")) {
+    if (p->version != 3 || !opaque_name(p->target) || !opaque_name(p->cpu) ||
+        !engine_abi(p->abi,0) || !safe_relative(p->program) ||
+        !has_tool(p->requires,"engine.program.v1") ||
+        !has_tool(p->requires,"engine.ir.scalar32.v1") ||
+        *p->module || *p->adapter || *p->backend || *p->entry ||
+        *p->encoding || *p->selection || *p->templates || *p->object ||
+        *p->relocations || *p->cpus || *p->target_description || *p->aggregate) {
+      fprintf(stderr,"xhcc: invalid program package policy/metadata: %s\n",p->id);
+      return 1;
+    }
+    return 0;
+  }
+  if (*p->program) {
+    fprintf(stderr,"xhcc: program resource requires program-v1 engine: %s\n",p->id);
+    return 1;
+  }
   for(i=0;i<sizeof(descriptors)/sizeof(descriptors[0]);i++)if(!strcmp(p->target,descriptors[i].target)){
     if(strcmp(p->abi,descriptors[i].abi)||!*p->cpu){fprintf(stderr,"xhcc: package ABI/CPU does not match target: %s\n",p->id);return 1;}
     if(*p->engine && (strcmp(p->engine,"rv32-rule-v1")||strcmp(p->target,"riscv32"))){fprintf(stderr,"xhcc: unsupported package engine/target: %s\n",p->id);return 1;}
@@ -116,7 +159,7 @@ static int read_package(const char *path, Package *pkg) {
     dest = pkg->fld;                                                           \
     cap = sizeof(pkg->fld);                                                    \
   }
-    FIELD("aggregate",aggregate) else FIELD("cpus",cpus) else FIELD("target_description",target_description) else FIELD("relocations",relocations) else FIELD("object",object) else FIELD("templates",templates) else FIELD("selection",selection) else FIELD("engine",engine) else FIELD("encoding",encoding) else FIELD("dialect",dialect) else FIELD("options",options) else FIELD("id", id)
+    FIELD("program",program) else FIELD("aggregate",aggregate) else FIELD("cpus",cpus) else FIELD("target_description",target_description) else FIELD("relocations",relocations) else FIELD("object",object) else FIELD("templates",templates) else FIELD("selection",selection) else FIELD("engine",engine) else FIELD("encoding",encoding) else FIELD("dialect",dialect) else FIELD("options",options) else FIELD("id", id)
     else FIELD("tools", tools) else FIELD("target", target) else FIELD(
         "cpu",
         cpu) else FIELD("abi",
@@ -141,6 +184,7 @@ static int read_package(const char *path, Package *pkg) {
   if ((pkg->version != 1 && pkg->version != 3) || !safe_relative(pkg->id) || strchr(pkg->id, '/') ||
       !*pkg->tools || !safe_relative(pkg->include) ||
       (pkg->version != 3 && !safe_relative(pkg->module)) ||
+      (*pkg->program && !safe_relative(pkg->program)) ||
       (*pkg->options && !safe_relative(pkg->options)) ||
       (*pkg->encoding && !safe_relative(pkg->encoding)) ||
       (*pkg->selection && !safe_relative(pkg->selection)) ||
@@ -270,15 +314,20 @@ int xh_package_list(const char *root) {
   return 0;
 }
 int xh_package_apply(const char *root, const char *tool, ArkOptions *opts) {
-  int n = scan(root), i;
+  int n, i;
   struct stat st;
+  program_active = 0;
+  memset(&program_config,0,sizeof(program_config));
+  if (!opts) return 1;
+  opts->program_engine = 0;
+  n = scan(root);
   if (n < 0)
     return 1;
   for (i = 0; i < n; i++)
     if (has_tool(packages[i].tools, tool)) {
       Package *p = &packages[i];
       if(package_requirements(p)||package_target(p))return 1;
-      if (strcmp(XH_MODULE_TARGET, "all") && strcmp(p->target, XH_MODULE_TARGET)) {
+      if (strcmp(p->engine,"program-v1") && strcmp(XH_MODULE_TARGET, "all") && strcmp(p->target, XH_MODULE_TARGET)) {
         fprintf(
             stderr,
             "xhcc: package target is unavailable in this compiler module: %s\n",
@@ -294,6 +343,23 @@ int xh_package_apply(const char *root, const char *tool, ArkOptions *opts) {
           stat(include_path, &st) || !S_ISDIR(st.st_mode)) {
         fprintf(stderr, "xhcc: missing package include directory\n");
         return 1;
+      }
+      if (!strcmp(p->engine,"program-v1")) {
+        if (snprintf(program_config.path,sizeof(program_config.path),"%s/%s/%s",root,p->id,p->program) >= (int)sizeof(program_config.path) ||
+            stat(program_config.path,&st) || !S_ISREG(st.st_mode)) {
+          fprintf(stderr,"xhcc: missing package engine program\n");
+          return 1;
+        }
+        strcpy(program_config.target,p->target);
+        strcpy(program_config.cpu,p->cpu);
+        strcpy(program_config.abi,p->abi);
+        engine_abi(p->abi,&program_config.abi_id);
+        opts->target = program_config.target;
+        opts->cpu = program_config.cpu;
+        if (!opts->no_stdinc) opts->system_include_dirs[opts->system_include_dir_count++] = include_path;
+        opts->program_engine = 1;
+        program_active = 1;
+        return 0;
       }
       if (!opts->no_stdinc) opts->system_include_dirs[opts->system_include_dir_count++] = include_path;
       if (*p->engine && strcmp(p->engine,"rv32-rule-v1")) {

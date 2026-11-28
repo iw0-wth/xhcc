@@ -77,7 +77,7 @@ make -f xhcc-host.mk -f Makefile CC='$(XHCC_CC)' LD='$(XHCC_LD)' PYTHON=python3
 
 上述引号适用于 POSIX shell（含 MSYS2 Bash）。`--dir=.` 预开放当前项目目录，其他源码树需要显式挂载。主机 Python 执行原项目的生成器，GNU make 与 Wasm 命令之间不需要 Python 桥接；[Python 适配器](tools/xhcc.py) 仍可选用。可将 `XHCC_MODULE` 指向其他已构建模块，例如 expanded profile 的仅编译应用 `$(XHCC_ROOT)/build/wasm/dev/expanded/all/xhccn/xhccn.wasm`。若原项目的链接配方使用编译驱动，可配合含链接器的模块改用 `LD='$(XHCC_CC)'`。
 
-C 源文件先用 `-c` 生成 `.o`，再链接。原项目参数与链接配方必须落在受支持的 GCC/ELF 子集内，独立 `xhlinker` 不接受仅编译参数。归档/`-l` 和完整 GNU 链接脚本尚未实现，替换 `CC`/`LD` 不保证任意 make 项目都成功：MicroPython 原始 Makefile 整仓构建及固件输出仍未验证，复杂翻译单元也仍受编译器内存限制。
+C 源文件先用 `-c` 生成 `.o`，再链接。原项目参数与链接配方必须落在受支持的 GCC/ELF 子集内，独立 `xhlinker` 不接受仅编译参数。归档/`-l` 和完整 GNU 链接脚本尚未实现，替换 `CC`/`LD` 不保证任意 make 项目都成功：已记录的 MCU-only MicroPython profile 在主机 make/Python 与扩大编译预算下生成固件并通过有限 Reset/REPL 仿真，但不代表任意 upstream 配置或真机通过；复杂翻译单元仍受编译器内存限制。
 
 ## ARM/RV32 ELF 链接与镜像输出
 
@@ -144,13 +144,13 @@ make 子集支持 24 个文本/控制/诊断函数、变量与替换引用、`ov
 
 ## 外部后端、内存与自举
 
-[包协议](docs/package-protocol.md) 注册工具别名、CPU、ABI 合同、头文件、选项与规则。五个引擎均实际消费外部规则，主模块哈希不变的规则变体可改变真实生成/执行行为。第三方可独立开发、分发后端包：基于现有引擎复制包，再调整受支持的模板、指令编码、ABI 描述和重定位规则。全新 ISA 需要引擎支持，不能仅靠 INI 配置实现任意目标。复杂 lowering、优化及布局政策仍有部分 C 实现。详见 [外置化状态](docs/backend-externalization.md) 与 [后端移植指南](docs/skills/port-backend/SKILL.md)。
+[包协议](docs/package-protocol.md) 注册工具别名、CPU、ABI 合同、头文件、选项与规则，既有引擎继续消费外部规则。独立的版本化外部程序通路允许第三方实现新 ISA 的有界整数子集，无需把该 ISA 加到原生 registry：包程序掌握 lowering、标量 ABI 过程、编码及重定位事件。[程序 C 前端](docs/program-c-frontend.md) 已接通三个编译应用的 `-c` 与语法检查；[运行时样例](examples/third-party/engine-programs/README.md) 用固定宿主验证两个独立 ISA、各两种 CPU。这不等于任意 C/ABI 覆盖，也未提供 xhlinker 的新 ISA 链接；旧原生引擎仍有 C 政策。详见[验收计划](docs/third-party-engine-v1-plan.md)、[外置化状态](docs/backend-externalization.md)与[后端移植指南](docs/skills/port-backend/SKILL.md)。
 
 每个默认模块声明一个非共享 wasm32 线性内存，initial = maximum = 4 MiB，包含静态数据、C 栈、arena 与 libc 堆。运行时结构、字节码、宿主栈、WASI 和文件系统缓冲增加完整任务 RAM。该上限和桌面 RSS 均不能证明 MCU 可行性，详见 [资源测量](docs/resource-budget.md)。
 
 目前**没有 wasm32 输出后端，也未完成 Wasm 自举**，这些 Wasm 应用由宿主 Clang 构建，前端/sysroot/runtime 和内存工作仍待完成，见 [Wasm 后端与自举计划](docs/wasm-bootstrap-plan.md)。
 
-默认 XHCC 文件路径已将源文件/include 经有界预处理 sink 写入宿主/SD 文件系统 spool，再由窗口 lexer 读取。该路径启用后已通过四应用完整兼容回归，专项测试还覆盖超过 1 MiB 的主文件/include 尾部在 ARM/RV32 执行，以及超过 1 MiB 的预处理输出。该路径需要可写临时存储，token、宏和 asm span 仍有上限，AST/IR 内存仍随程序复杂度增长。大翻译单元只是最高优先目标——通过 MicroPython 原始 Makefile 构建仓库——的前置条件；完整仓库工作流尚不支持、正在审计，项目需要的宿主 Python 生成步骤允许保留。见 [流式前端与原始 Makefile 验收计划](docs/streaming-frontend-plan.md)。
+默认 XHCC 文件路径已将源文件/include 经有界预处理 sink 写入宿主/SD 文件系统 spool，再由窗口 lexer 读取。该路径启用后已通过四应用完整兼容回归，专项测试还覆盖超过 1 MiB 的主文件/include 尾部在 ARM/RV32 执行，以及超过 1 MiB 的预处理输出。该路径需要可写临时存储，token、宏和 asm span 仍有上限，AST/IR 内存仍随程序复杂度增长。大翻译单元已支撑记录中的主机 make/Python MCU-only MicroPython profile 生成固件及有限 Reset/REPL 仿真，仍不代表任意配置或真机验收。当前顺序为第三方引擎扩展、PC make 完整回归、RAM 优化，再由内置 make 构建 MicroPython；项目所需宿主生成步骤仍显式保留。见 [流式前端与原始 Makefile 验收计划](docs/streaming-frontend-plan.md)。
 
 ## 验证与许可
 

@@ -42,17 +42,26 @@ class Packages(unittest.TestCase):
                     self.assertEqual(hashlib.sha256(host.read_bytes()).hexdigest(),digest)
                     return result
                 for isa in ['simple32','word32']:
-                    package=tmp/(isa+'.xhep');package.write_bytes(build_package(isa));cpus=['simple32-base','simple32-fast'] if isa=='simple32' else ['word32-a','word32-b']
+                    package=tmp/(isa+'.xhep');package.write_bytes(build_package(isa));self.assertLess(struct.unpack_from('<I',package.read_bytes(),9*4)[0],1800);cpus=['simple32-base','simple32-fast'] if isa=='simple32' else ['word32-a','word32-b']
                     for cpu in cpus:
                         objects={}
                         for which in ['full','caller','callee']:
                             out=tmp/(cpu+'-'+which+'.o');run(package,cpu,which,out);objects[which]=elf_object(out.read_bytes())
                         self.assertEqual(execute(*link([objects['full']]),cpu),42)
                         self.assertEqual(execute(*link([objects['caller'],objects['callee']]),cpu),42)
+                        named={}
+                        for which in ['named-caller','named-callee']:
+                            out=tmp/(cpu+'-'+which+'.o');run(package,cpu,which,out);named[which]=elf_object(out.read_bytes())
+                        caller_names={s['name'] for s in named['named-caller']['symbols'] if s['name']}
+                        callee_names={s['name'] for s in named['named-callee']['symbols'] if s['name']}
+                        self.assertEqual(caller_names,{'entry','twice','increment'})
+                        self.assertEqual(callee_names,{'increment'})
+                        for pair in [list(named.values()),list(reversed(list(named.values())))]:
+                            self.assertEqual(execute(*link(pair),cpu,entry='entry'),42)
                         self.assertEqual(objects['full']['machine'],0xff00 if isa=='simple32' else 0xff01)
                         if isa=='simple32':
                             self.assertEqual(len(objects['full']['text']),78 if cpu.endswith('fast') else 93)
-                            for which in ['full','caller','callee']:
+                            for which in ['full','caller','callee','named-caller','named-callee']:
                                 oracle_out=tmp/'oracle.o'
                                 args=[str(package),cpu,which,str(oracle_out)]
                                 cmd=[runtime,'--dir',str(tmp)+'::/work',str(oracle),'/work/'+package.name,cpu,which,'/work/'+oracle_out.name] if mode=='wasi' else [str(oracle),*args]
@@ -96,7 +105,10 @@ class Packages(unittest.TestCase):
                     package_sha256={isa:hashlib.sha256(build_package(isa)).hexdigest() for isa in ['simple32','word32']},variant_sha256=variant_sha,
                     variant_text_delta=20,variant_branch_target_delta=8,allocation_failure_points=count,cleanup_live_bytes=0,
                     object_file_budget=64,object_budget_failure='commit rejected; absent output stays absent; existing sentinel preserved',
-                    offline_oracle='complete ELF byte equality: two CPUs x full/caller/callee',host_contains_native_target_encoder=False))
+                    offline_oracle='complete ELF byte equality: two CPUs x full/caller/callee/named-caller/named-callee',
+                    named_linkage=dict(import_id=3,definition_id=77,symbol='increment',entry='entry',both_link_orders_result=42),
+                    package_instruction_counts={isa:struct.unpack_from('<I',build_package(isa),9*4)[0] for isa in ['simple32','word32']},
+                    host_contains_native_target_encoder=False))
             evidence_path=ROOT/'build/package-evidence.json'
             history=[]
             if evidence_path.exists():

@@ -27,7 +27,7 @@ static int emit(void*u,const XhEngineEvent*e){(void)u;events++;if(e->kind==2&&(e
 static int commit(void*u){(void)u;commits++;return 0;}
 static void abort_sink(void*u){(void)u;aborts++;}
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"line %d: %s\n",__LINE__,#x);return 1;}}while(0)
-int main(int argc,char**argv){int k;static const XhEngineIrInstruction code[]={{1,1,0},{9,1,0}};static const XhEngineIrBlock blocks[]={{0,0,2}};static const XhEngineIrFunction functions[]={{17,0,1,0,0,NULL,2,code,1,blocks},{19,0,1,0,0,NULL,2,code,1,blocks}};static const XhEngineIrModule module={1,0,0,0,2,functions};
+int main(int argc,char**argv){int k;static const XhEngineIrInstruction code[]={{1,1,0},{9,1,0}};static const XhEngineIrBlock blocks[]={{0,0,2}};static const XhEngineIrFunction functions[]={{17,0,1,0,0,NULL,2,code,1,blocks,"f\xc3\xa9"},{19,0,1,0,0,NULL,2,code,1,blocks,NULL}};static const XhEngineIrModule module={XH_ENGINE_IR_VERSION,0,0,0,2,functions};
  for(k=1;k<argc;k++){FILE*f;long n;unsigned char*data;XhEngineProgram*p=NULL;XhEngineServices s={NULL,alloc,release,diag};XhEngineConfig c;XhEngineStatus st;unsigned round,total=0,expect=argv[k][0]=='p';expected_bytes=strstr(argv[k],"resize")?"\x12\0\0\0":"\x12\x34\x56\x78";f=fopen(argv[k],"rb");CHECK(f);CHECK(!fseek(f,0,SEEK_END));n=ftell(f);rewind(f);data=malloc((size_t)n);CHECK(data);CHECK(fread(data,1,(size_t)n,f)==(size_t)n);fclose(f);
  for(round=0;round<2;round++){allocations=0;failat=0;begins=events=commits=aborts=0;sinkfail=round;CHECK(xh_engine_program_load(data,(size_t)n,&s,&p)==XH_ENGINE_OK);memset(&c,0,sizeof c);c.struct_size=sizeof c;c.api_version=XH_ENGINE_API_VERSION;c.target_model=xh_engine_program_descriptor(p)->model;c.cpu_id="base";c.output_profile=1;c.services=s;c.sink.user=NULL;c.sink.begin=begin;c.sink.emit=emit;c.sink.commit=commit;c.sink.abort=abort_sink;st=xh_engine_compile(xh_engine_program_descriptor(p),&c,&module);CHECK(begins==(!strstr(argv[k],"preflight")));if(round==0){CHECK((st==XH_ENGINE_OK)==expect);if(expect)CHECK(commits==1&&aborts==0);else CHECK(!commits);}else if(events)CHECK(st!=XH_ENGINE_OK&&aborts==1&&!commits);total=allocations;xh_engine_program_release(p);CHECK(!live);}
  for(round=1;round<=total;round++){allocations=0;failat=round;begins=events=commits=aborts=0;sinkfail=0;p=NULL;st=xh_engine_program_load(data,(size_t)n,&s,&p);if(st==XH_ENGINE_OK){memset(&c,0,sizeof c);c.struct_size=sizeof c;c.api_version=XH_ENGINE_API_VERSION;c.target_model=xh_engine_program_descriptor(p)->model;c.cpu_id="base";c.output_profile=1;c.services=s;c.sink.begin=begin;c.sink.emit=emit;c.sink.commit=commit;c.sink.abort=abort_sink;st=xh_engine_compile(xh_engine_program_descriptor(p),&c,&module);xh_engine_program_release(p);}CHECK(st!=XH_ENGINE_OK);CHECK(!live);CHECK(!commits);}
@@ -44,8 +44,8 @@ static size_t live;static unsigned outer_events,inner_events,commits,aborts,nest
 static const XhEngineDesc *inner_desc;static XhEngineConfig inner_config;
 static const XhEngineIrInstruction code[]={{1,1,0},{9,1,0}};
 static const XhEngineIrBlock blocks[]={{0,0,2}};
-static const XhEngineIrFunction functions[]={{17,0,1,0,0,NULL,2,code,1,blocks}};
-static const XhEngineIrModule module={1,0,0,0,1,functions};
+static const XhEngineIrFunction functions[]={{17,0,1,0,0,NULL,2,code,1,blocks,NULL}};
+static const XhEngineIrModule module={XH_ENGINE_IR_VERSION,0,0,0,1,functions};
 static void ndiag(void*u,uint32_t c,const char*m){(void)u;fprintf(stderr,"nested diagnostic %u %s\n",c,m);}
 static void *allocate(void*u,size_t n,size_t a){void*p;(void)u;(void)a;p=malloc(n);if(p)live+=n;return p;}
 static void release(void*u,void*p,size_t n,size_t a){(void)u;(void)a;live-=n;free(p);}
@@ -119,6 +119,12 @@ def cases():
     p.emit('LI',5,imm=100).emit('LOAD',3,5|(2<<16)).emit('LI',2,imm=1).emit('ADD',3,3|(2<<16)).emit('STORE',3,5|(2<<16));end(p)
     p.proc('finalize').emit('LI',5,imm=100).emit('LOAD',3,5|(2<<16));check(p,3,2);end(p)
     result['p_alu']=finish(p)
+    p=new();end(p);p.proc('function')
+    clear(p);p.emit('IRGET',imm=58);check(p,0,3)
+    for idx,byte in enumerate(b'f\xc3\xa9'):
+        clear(p);p.emit('LI',2,imm=idx).emit('IRGET',imm=59);check(p,0,byte)
+    clear(p);p.emit('LI',1,imm=1).emit('IRGET',imm=58);check(p,0,0)
+    end(p);p.proc('finalize');end(p);result['p_name_queries']=finish(p)
     # Buffers, zeroing, names, decimal formatting, labels and forward fixups.
     ro=asm.words([1,4,1,1,5,1,0,1,0])+b'x'+b'\x12\x34\x56\x78'
     p=new(rodata=ro,relocations=[(8,9,4)])
@@ -143,12 +149,24 @@ def cases():
     result['p_events']=finish(p)
     for name,op,a,b,imm in [('shift','SHL',0,1|(2<<16),0),('private','LOAD',0,1|(2<<16),0),('ro','LOAD',0,1|(5<<16),0),('trap','TRAP',0,0,88),('irphase','IRGET',0,0,1)]:
         p=new();p.emit('LI',1,imm=0xffffffff).emit('LI',2,imm=32).emit(op,a,b,imm);end(p);p.proc('function');end(p);p.proc('finalize');end(p);result['f_'+name]=finish(p)
+    for phase in ['open','finalize']:
+        for selector in [58,59]:
+            q=new();clear(q)
+            if phase=='open':q.emit('IRGET',imm=selector)
+            end(q);q.proc('function');end(q);q.proc('finalize');clear(q)
+            if phase=='finalize':q.emit('IRGET',imm=selector)
+            end(q);result[f'f_name_phase_{phase}_{selector}']=finish(q)
     p=new();p.emit('JMP',imm='open');p.proc('function');end(p);p.proc('finalize');end(p);result['f_fuel']=finish(p)
     p=new();p.emit('CALL',imm='open');end(p);p.proc('function');end(p);p.proc('finalize');end(p);result['f_depth']=finish(p)
     p=new();end(p);p.proc('function');end(p);p.proc('finalize');clear(p);p.emit('IRGET',imm=1);end(p);result['f_final_ir']=finish(p)
     for name,build in [
         ('reserved',lambda q:q.emit('LI',7,imm=1).emit('COUNTER')),
         ('ir_oob',lambda q:q.emit('LI',1,imm=2).emit('IRGET',imm=16)),
+        ('name_length_unused',lambda q:q.emit('LI',2,imm=1).emit('IRGET',imm=58)),
+        ('name_byte_oob',lambda q:q.emit('LI',2,imm=3).emit('IRGET',imm=59)),
+        ('name_byte_anonymous',lambda q:q.emit('LI',1,imm=1).emit('IRGET',imm=59)),
+        ('name_function_oob',lambda q:q.emit('LI',1,imm=2).emit('IRGET',imm=58)),
+        ('name_reserved',lambda q:q.emit('LI',3,imm=1).emit('IRGET',imm=59)),
         ('ir_unused',lambda q:q.emit('LI',2,imm=1).emit('IRGET',imm=16)),
         ('mem_overlap',lambda q:q.emit('LI',1,imm=1).emit('LI',3,imm=4).emit('MEM',imm=1)),
         ('format_span',lambda q:q.emit('LI',1,imm=65535).emit('LI',2,imm=10).emit('FORMAT')),

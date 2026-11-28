@@ -1,8 +1,8 @@
 # xhcc configuration package protocol, version 3
 
-The desktop host runs one shared `xhcc.wasm` containing the compiler frontend and supported backend implementations. External packages contain target configuration, command dialect/options and headers. They do not provide executable backend Wasm modules. The host chooses an installed tool alias, passes its raw arguments to the shared compiler, and waits for that one process to exit.
+The desktop host runs one shared `xhcc.wasm` containing the compiler frontend, built-in backends and the bounded engine-program interpreter. External packages contain target configuration, command dialect/options and headers; `engine=program-v1` additionally supplies a data program interpreted through the versioned engine contract. Packages do not provide executable backend Wasm modules. The host chooses an installed tool alias, passes its raw arguments to the shared compiler, and waits for that one process to exit.
 
-This architecture deliberately keeps supported backend code in the shared module. Selecting a configuration does not unload the other compiled backend implementations or prove that their code/tables consume no RAM. There is no launcher callback, staged worker lifecycle, per-package module loading, CompileRequest queue or external IR transport in the production version 3 host.
+Built-in backend code remains in the shared module. Selecting a configuration does not unload other compiled backends or prove that their code/tables consume no RAM. An engine program is a package resource loaded by the compiler, with its own checked descriptor and bounded runtime; it is not a launcher callback, staged worker, per-package Wasm module or external IR transport.
 
 ## Flat manifest
 
@@ -22,9 +22,60 @@ options=options.ini
 
 The required fields are `version`, `id`, `tools`, `target`, `cpu`, `abi`, and `include`. Optional `dialect` is `gcc` or `armcc`; optional `options` names the package's option mapping file. Optional `engine` selects an engine understood by the shared compiler, `encoding` names its external encoding-rule file, `selection` names its external IR selection-rule file, and `templates` names a code-generation template file such as `arm.rules`, `x86.rules` or `c.rules`. For example, a RISC-V package can use `engine=rv32-rule-v1`, `encoding=encoding.rules` and `selection=selection.rules`. The compiler owns interpretation of engines, rules and option mappings. The Python host accepts the engine identifier without interpreting its contents and validates the rule files' package-relative paths; it does not parse encoding/selection rules, compiler option definitions or compiler argument positions.
 
+## Engine program packages
+
+A program package uses the same version 3 flat manifest and tool/options/header
+mechanism, with these additional fields:
+
+```ini
+version=3
+id=example-compiler
+tools=example-gcc
+target=example32
+cpu=example32-base
+abi=engine:1
+include=include
+engine=program-v1
+program=data/compiler.xhep
+requires=engine.program.v1,engine.ir.scalar32.v1
+```
+
+Both capabilities are mandatory for `program-v1`. `program` must name an existing
+regular file relative to the package directory. Absolute paths, backslashes,
+colons, empty path components and `.`/`..` components are rejected. This is the
+same lexical resource-path boundary used by existing package resources; filesystem
+permissions and symlink resolution remain the caller's responsibility. Discovery
+checks existence and metadata, while the binary loader checks the full program
+format, limits and contract versions before compilation.
+
+`target` and `cpu` are opaque identifiers of 1–31 ASCII letters, digits, `_`, `-`
+or `.`, excluding `.` and `..`. They do not select from the five built-in targets.
+The manifest's CPU capacity is a bounded subset of the wire descriptor's capacity.
+`abi` must be `engine:<decimal>` with a value in 0–4294967295. The loader/driver
+must compare this numeric value with the loaded descriptor ABI ID, compare the
+target identity and verify that the final CPU selection (including `-mcpu`)
+belongs to the program's CPU list. A manifest string alone cannot certify an ABI.
+
+A program package cannot combine `module`, `adapter`, `backend`, `entry`,
+`encoding`, `selection`, `templates`, `object`, `relocations`, `cpus`,
+`target_description` or `aggregate` resources with the program. Native target
+policy comes from the checked program descriptor and runtime contract. Package
+headers and option mappings remain allowed. The initial compiler route supports
+C scalar32 object compilation with `-c`; other output modes require explicit
+support from that route and must fail before publishing output when unsupported.
+
+`xh_package_apply` clears previous program metadata on every call. On success,
+`xh_package_program()` returns a package-owned `XhPackageProgram` containing the
+joined path, target, default CPU, ABI text and parsed `uint32_t abi_id`; it returns
+null for a built-in package or failed application. The program route sets the
+options' target and CPU without initializing native target rule registries.
+Callers must branch on this metadata before looking up a built-in backend.
+
+## Capability requirements
+
 Optional `requires` declares compiler capabilities, for example `requires=encoding.fields.v1,selection.scalar32.v2`. It is a comma-separated list of unique nonempty ASCII names matching `[a-z][a-z0-9]*(?:[._-][a-z0-9]+)*`; whitespace within the list, empty entries, duplicates and malformed names are rejected. Omitting the field preserves legacy behavior; an explicitly empty field is invalid. The host checks syntax only and accepts unknown syntactically valid capabilities. The shared compiler decides whether the selected package's requirements are supported and diagnoses unsupported requirements. This avoids binding package acceptance to the Python host's release or a host-maintained capability allowlist.
 
-Current compiler capability names are `package.options.v1`, `encoding.fields.v1`, `selection.scalar32.v1`, `selection.scalar32.v2`, `object.elf32`, `object.elf64`, `codegen.templates.v1`, `object.descriptor.v1`, `relocation.vm.v1`, `cpu.descriptor.v1`, `target.descriptor.v1`, `semantic.selector.v1`, `abi.decision.v1`, the opt-in metadata capability `abi.plan-record.v1` and the certified native scalar-plan capability `abi.plan-scalar.v1` and the versioned narrow structure-plan capabilities `abi.plan-small-int-struct.v1`, `abi.plan-small-int-struct.v2`, `abi.plan-small-sse-struct.v1`, `abi.plan-int-pair.v1`, `abi.plan-mixed-pair.v1` and `abi.plan-small-mixed.v1`. Selection versions declare the corresponding rule VM contract, not universal IR/ABI support. A newer package can require a newer capability explicitly; a package without `requires` receives no new compatibility guarantee from omission. Requirements are capability contracts independent of product version numbers.
+Current compiler capability names include `engine.program.v1`, `engine.ir.scalar32.v1`, `package.options.v1`, `encoding.fields.v1`, `selection.scalar32.v1`, `selection.scalar32.v2`, `object.elf32`, `object.elf64`, `codegen.templates.v1`, `object.descriptor.v1`, `relocation.vm.v1`, `cpu.descriptor.v1`, `target.descriptor.v1`, `semantic.selector.v1`, `abi.decision.v1`, the opt-in metadata capability `abi.plan-record.v1` and the certified native scalar-plan capability `abi.plan-scalar.v1` and the versioned narrow structure-plan capabilities `abi.plan-small-int-struct.v1`, `abi.plan-small-int-struct.v2`, `abi.plan-small-sse-struct.v1`, `abi.plan-int-pair.v1`, `abi.plan-mixed-pair.v1` and `abi.plan-small-mixed.v1`. Selection versions declare the corresponding rule VM contract, not universal IR/ABI support. A newer package can require a newer capability explicitly; a package without `requires` receives no new compatibility guarantee from omission. Requirements are capability contracts independent of product version numbers.
 
 `semantic.selector.v1` declares the bounded shared semantic selector contract:
 `XHSEMANTIC 1` and legacy `CSELECT 1` / `CSELECT1` headers, normalized

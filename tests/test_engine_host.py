@@ -121,7 +121,7 @@ static void reset(int m){mode=m;logn=events=published=aborts=allocations=preflig
 int main(void){
  XhEngineIrInstruction code[]={{XH_ENGINE_IR_CONST,XH_ENGINE_IR_I32,42},{XH_ENGINE_IR_RETURN,XH_ENGINE_IR_I32,0}};
  XhEngineIrBlock block={0,0,2};
- XhEngineIrFunction f={1,0,XH_ENGINE_IR_I32,0,0,NULL,2,code,1,&block};
+ XhEngineIrFunction f={1,0,XH_ENGINE_IR_I32,0,0,NULL,2,code,1,&block,NULL};
  XhEngineIrModule module={XH_ENGINE_IR_VERSION,0,0,0,1,&f};
  XhEngineConfig c={0};XhEngineDesc d;XhEngineRegistry reg;
  const XhEngineDesc*storage[16];int m,program0=0,program20=20;char longname[66];

@@ -13,6 +13,9 @@
 void preproc_reset(void);
 void preproc_add_include_dir(const char *dir);
 #ifdef XHCC
+/* Explicit external engine identity, with the public scalar32 data model.
+ * Borrowed strings live through the synchronous preprocessing call. */
+void preproc_set_program_target(const char *target, const char *cpu);
 int preproc_write_macros(const char *path);
 void preproc_set_compiler_mode(int gcc_mode, int c11, int hosted, int undefines);
 /* Borrowed argv storage: applied after all builtins/packages, before includes. */

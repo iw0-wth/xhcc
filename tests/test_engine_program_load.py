@@ -29,6 +29,9 @@ def simple(**kwargs):
 def cases():
     good=simple()
     yield 'minimal',good,True
+    yield 'old-neutral-ir',patch(good,5,1),False
+    yield 'old-query-epoch',patch(good,6,1),False
+    yield 'abi-metadata',simple(abi_id=173),True
     yield 'utf8',simple(name='引擎',cpus=[dict(name='核心')]),True
     yield 'opaque-machine',simple(machine=65535,format_flags=0xffffffff),True
     yield 'max-name-bytes',simple(name='e'*64,cpus=['c'*64]),True
@@ -113,8 +116,8 @@ def cases():
     p.limits[3]=p.limits[4]=p.limits[7]=0
     yield 'resolve-no-facilities',p.build(),True
     # Every defined selector, and holes, are validated even when never executed.
-    properties=[*range(1,6),*range(16,24),32,*range(40,43),*range(48,51),56,57]
-    for x in range(59):
+    properties=[*range(1,6),*range(16,24),32,*range(40,43),*range(48,51),56,57,58,59]
+    for x in range(61):
         p=asm.ProgramBuilder();p.proc('root').emit('IRGET',imm=x).emit('RET')
         yield f'property-{x}',p.build(),x in properties
     p=asm.ProgramBuilder();p.proc('root').emit('JMP',imm='other');p.proc('other').emit('RET')
@@ -155,7 +158,7 @@ static void free_mem(void*u,void*p,size_t n,size_t a){(void)u;(void)a;
  if(n!=allocated||ledger<n)abort();
  ledger-=n;freed++;free(p);}
 int main(void){XhEngineServices s={NULL,alloc_mem,free_mem,NULL};size_t i;unsigned checks=0;
- if(xh_engine_program_descriptor(NULL)||xh_engine_program_object_capacity(NULL))return 1;
+ if(xh_engine_program_descriptor(NULL)||xh_engine_program_object_capacity(NULL)||xh_engine_program_abi_id(NULL))return 1;
  xh_engine_program_release(NULL);
  {XhEngineProgram*p=(XhEngineProgram*)1;XhEngineServices bad=s;
   if(xh_engine_program_load(NULL,256,&s,&p)!=XH_ENGINE_INVALID||p)return 9;
@@ -174,6 +177,8 @@ int main(void){XhEngineServices s={NULL,alloc_mem,free_mem,NULL};size_t i;unsign
   if(f->ok){const XhEngineDesc*d=xh_engine_program_descriptor(p);uint32_t op=xh_ep_u32(p->code);
    if(!d||d->implementation!=p||d->api_version!=XH_ENGINE_API_VERSION||d->preflight!=xh_engine_program_vm_preflight||
      xh_engine_desc_validate(d)!=XH_ENGINE_OK||ledger!=p->allocation_bytes||p->allocation_bytes!=sizeof(*p)+f->size)return 3;
+   if(xh_engine_program_abi_id(p)!=xh_ep_u32(f->data+xh_ep_u32(f->data+80)+19*4))return 16;
+   if(d->ir_version!=XH_ENGINE_IR_VERSION)return 17;
    if(xh_engine_program_object_capacity(p)!=xh_ep_u32(f->data+xh_ep_u32(f->data+88)+23*4))return 15;
     memset(alias,0,f->size);if(xh_ep_u32(p->code)!=op||!d->name[0])return 4;
    xh_engine_program_release(p);if(ledger||freed!=1)return 5;

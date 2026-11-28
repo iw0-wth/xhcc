@@ -77,11 +77,18 @@ def build_package(isa='simple32', variant=False):
     p.proc('function');store(76,R(0));li(8,R(0));load(12,0);cfg(3,13)
     load(10,4);store(80,R(10));query(21,14);store(84,R(14));query(20,14);store(88,R(14))
     # Copy module names / symbols / import metadata without retaining IR pointers.
-    pack('IRGET',5,[]);store(8,R(0));store(92,R(8));li(8,0)
+    store(92,R(8));load(14,28);metadata_done=fresh('metadatacopied');cond(R(14),1,0,metadata_done)
+    pack('IRGET',5,[]);store(8,R(0));li(8,0)
     md=fresh('metadata');mdend=fresh('metadataend');label(md);load(14,8);cond(R(8),2,R(14),mdend,False)
     for prop,field in [(16,0),(17,4)]:
         query(prop,11);directory(14,R(8),field);store(R(14),R(11))
-    alu('ADD',8,R(8),1);jump(md);label(mdend);load(8,92)
+    # Directory fields +16/+20 hold an explicit byte range in private memory.
+    # Names occupy [8192,9216), away from pass offsets, relocs and scratch.
+    query(58,11);directory(14,R(8),20);store(R(14),R(11));store(32,R(11))
+    alu('MUL',11,R(8),64);alu('ADD',11,R(11),8192);store(36,R(11));directory(14,R(8),16);store(R(14),R(11))
+    li(9,0);nl=fresh('namebytes');ne=fresh('nameend');label(nl);load(14,32);cond(R(9),2,R(14),ne,False)
+    query(59,11,R(8),R(9));load(14,36);alu('ADD',14,R(14),R(9));store(R(14),R(11),0);alu('ADD',9,R(9),1);jump(nl);label(ne)
+    alu('ADD',8,R(8),1);jump(md);label(mdend);store(28,1);label(metadata_done);load(8,92)
     # First pass computes offsets from the externally supplied CPU width table.
     load(11,88);alu('MUL',11,R(11),4 if word else 1)
     alu('ADD',11,R(11),16 if word else 4);alu('ADD',11,R(11),R(10))
@@ -144,11 +151,13 @@ def build_package(isa='simple32', variant=False):
     pack('FIXUP',1,[])
     load(11,4);record_event(1,[1,R(11),1,1,5,1,240,5,0]);record_event(2,[1,0,R(12),0,R(11)])
     li(8,0);sl=fresh('symbols');se=fresh('symbolsend');label(sl);load(14,8);cond(R(8),2,R(14),se,False)
-    directory(14,R(8),0);load(11,R(14));store(108,R(11));pack('FORMAT',0,[5102,10,R(11)]);store(112,R(0));store(5100,ord('f'),0);store(5101,ord('_'),0)
+    directory(14,R(8),20);load(11,R(14));store(112,R(11));directory(14,R(8),16);load(11,R(14));store(40,R(11))
+    load(14,112);named=fresh('named');cond(R(14),1,0,named)
+    directory(14,R(8),0);load(11,R(14));pack('FORMAT',0,[5102,10,R(11)]);alu('ADD',14,R(0),2);store(112,R(14));store(40,5100);store(5100,ord('f'),0);store(5101,ord('_'),0);label(named)
     directory(14,R(8),4);load(11,R(14));alu('AND',11,R(11),3);store(116,R(11));li(9,1);imp=fresh('import');mapped=fresh('mapped');alu('AND',14,R(11),1);cond(R(14),1,0,imp)
     directory(14,R(8),8);load(10,R(14));directory(14,R(8),12);load(11,R(14));jump(mapped);label(imp);li(9,0);li(10,0);li(11,0);label(mapped)
     load(14,116);cond(R(14),0,0,(local:=fresh('local')));li(13,1);jump((binding:=fresh('binding')));label(local);li(13,0);label(binding)
-    alu('ADD',14,R(8),1);store(120,R(14));load(14,112);alu('ADD',14,R(14),2);load(6,120);record_event(3,[R(6),R(9),R(10),R(11),R(13),0,2,0,5100,R(14),0])
+    alu('ADD',14,R(8),1);store(120,R(14));load(14,112);load(5,40);load(6,120);record_event(3,[R(6),R(9),R(10),R(11),R(13),0,2,0,R(5),R(14),0])
     alu('ADD',8,R(8),1);jump(sl);label(se)
     li(9,0);rl=fresh('relocs');re=fresh('relocsend');label(rl);load(14,12);cond(R(9),2,R(14),re,False);alu('MUL',14,R(9),8);alu('ADD',14,R(14),2304);load(10,R(14));alu('ADD',14,R(14),4);load(11,R(14));record_event(4,[1,R(10),R(11),1,4,0]);alu('ADD',9,R(9),1);jump(rl);label(re);success()
     p.entry(open='open',function='function',finalize='finalize');p.abi(prologue='prologue',call_lowering='call_lowering',return_lowering='return_lowering')

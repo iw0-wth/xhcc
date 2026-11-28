@@ -1,6 +1,6 @@
 # Engine program wire V1 and bounded VM instruction contract
 
-Status: **implemented bounded runtime and standalone generic-host integration**. Loader, VM, assembler and external dual-ISA packages are implemented and tested; the main compiler's package/CLI path is not yet integrated. The implementation uses development engine API 3, adding a pre-transaction resource preflight hook. The earlier proposed API 2 header value was explicitly revised to 3 before executable package acceptance; API 2 packages are rejected. This is a versioned subset contract, not a claim of arbitrary ISA/ABI or complete compiler-host capability.
+Status: **implemented bounded runtime and standalone generic-host integration**. Loader, VM, assembler and external dual-ISA packages are implemented and tested; the main compiler package/CLI now integrates a bounded C integer subset for object compilation; new-ISA production linking and full C/ABI coverage remain unsupported. The implementation uses development engine API 3, adding a pre-transaction resource preflight hook. The earlier proposed API 2 header value was explicitly revised to 3 before executable package acceptance; API 2 packages are rejected. This is a versioned subset contract, not a claim of arbitrary ISA/ABI or complete compiler-host capability.
 
 Read with [the original exploration](../build/engine-bytecode-plan.md), [engine API](../include/xh_engine.h), [neutral IR API](../include/xh_engine_ir.h), and [Simple32 oracle](../examples/third-party/simple32-engine/simple32_engine.c). Where the exploration differs (CPU count, binding spelling, instruction numbers, section layout), this document defines the proposed V1 encoding.
 
@@ -10,7 +10,7 @@ One fixed native/Wasm host interprets immutable external engine programs. A pack
 
 Two formats remain independent:
 
-* The compiler's validated ISA-neutral function IR is **input source data**. The current API exposes immutable C arrays, version 1 scalar stack IR; any serialized input transport must decode and validate that IR separately. This wire is not a serialization of those C structs, nor of `XHIRCOREv1`.
+* The compiler's validated ISA-neutral function IR is **input source data**. The current API exposes immutable C arrays, version 2 scalar stack IR with optional function names; any serialized input transport must decode and validate that IR separately. This wire is not a serialization of those C structs, nor of `XHIRCOREv1`.
 * Engine-program bytecode is **the compiler program executed by the VM**, with its own version, instruction set, procedure directory and budgets. Its instructions query neutral IR and construct target output. Target instructions produced by that program are a third representation and are never executed by this host VM.
 
 Engine API version, neutral IR version, engine wire version, readonly query epoch and object format kind are separate fields. A valid wire program is not a claim of general C ABI, aggregate, pointer, floating-point or indirect-call support.
@@ -34,8 +34,8 @@ Magic bytes are `XHEP` (`0x50454858`). Header consists of exactly 64 words. All 
 | 2 / 8 | header_bytes | 256 |
 | 3 / 12 | package_bytes | exact supplied input length, <=262144 |
 | 4 / 16 | engine_api | 3 |
-| 5 / 20 | neutral_ir_version | 1 |
-| 6 / 24 | query_epoch | 1 |
+| 5 / 20 | neutral_ir_version | 2 |
+| 6 / 24 | query_epoch | 2 |
 | 7 / 28 | flags | 0 |
 | 8 / 32 | instruction_bytes | 16 |
 | 9 / 36 | instruction_count | 1..4096; CODE length = count * 16 |
@@ -167,7 +167,7 @@ LOAD/STORE access `[r[base]+imm,width]` using checked widened addition and span 
 
 Static verifier scans **all** instructions, all procedures and roots, checks encoding, register/window bounds, declared operation/effect masks and all branch targets. JMP/JCC stay within their procedure; CALL/root/ABI entries must be declared starts. Last instruction of each procedure must be JMP/RET/TRAP (a final JCC would have an invalid false fallthrough); other fallthroughs remain in the procedure. Static validation cannot prove data-dependent bounds or termination; runtime checks and fuel remain mandatory.
 
-### IRGET query epoch 1
+### IRGET query epoch 2
 
 Argument pack input: `{0,function_index,item_index,subindex,0,0,0,0}`; output w0=result. Unused indices must be zero, not silently ignored. Module-level selectors use all indices zero. Function-level selectors use w1 only; instruction/block/local selectors use w1,w2. `subindex` w3 is zero for all V1 selectors and reserved for future protocol versions. This generalized argument pack permits arbitrary validated function/instruction selection without a special current-IR-op instruction.
 
@@ -179,6 +179,11 @@ Argument pack input: `{0,function_index,item_index,subindex,0,0,0,0}`; output w0
 | 40..42 | BLOCK_ID, BLOCK_FIRST_INSTRUCTION, BLOCK_INSTRUCTION_COUNT |
 | 48..50 | INSTRUCTION_OPCODE, INSTRUCTION_TYPE, INSTRUCTION_OPERAND |
 | 56..57 | TYPE_BITS, TYPE_SIGNED |
+| 58..59 | FUNCTION_NAME_LENGTH, FUNCTION_NAME_BYTE |
+
+FUNCTION_NAME_LENGTH (58) uses w1=function index and w2=0, returning 0 for an anonymous NULL name, otherwise its 1..64 byte length. FUNCTION_NAME_BYTE (59) uses w1=function index and w2=byte index, returning the unsigned UTF-8 byte as u32; byte index >= length traps, including every index for an anonymous name. All other slots are zero, including w0 on input. Queries are available only in function phase; programs copy each needed byte into private memory before finalize. No caller pointer is exposed or retained. Name selection is package policy: packages can use the supplied name when present and generate `f_<symbol_id>` for anonymous functions with FORMAT U32_DEC.
+
+Neutral IR v2 appends nullable `const char *name` to XhEngineIrFunction. A non-NULL name is a NUL-terminated 1..64 byte shortest-form valid UTF-8 string; duplicate non-NULL names anywhere within one module are MALFORMED, including imports and local definitions. Anonymous functions remain valid and module-local symbol IDs still resolve calls. Names and every backing array are borrowed immutable caller-owned storage during validation/compile callbacks; language adapters must retain their own copied names for that lifetime. This deliberately revises development neutral IR v1 and query epoch 1 to 2 while keeping engine API 3, wire version 1 and instruction encoding unchanged. The loader rejects either older header value; builders must regenerate packages using NEUTRAL_IR_VERSION=2 and QUERY_EPOCH=2. This does not alter the independent XHIRCOREv1 input format.
 
 FUNCTION_BY_SYMBOL uses w1=symbol_id, w2=w3=0, returns function array index or NONE (normal no-match). TYPE_BITS/TYPE_SIGNED use w1=type enum, other indices zero; VOID gives 0/0, I32 32/1, U32 32/0. All other invalid indices/types trap. No pointer or borrowed string is returned. Instruction operands remain their neutral IR bits, not fabricated expanded operations. Neutral IR is fully validated, including unreachable blocks, before sink.begin. Aggregate limits in LIMITS are checked then too. C backing storage remains caller-owned immutable storage under the SDK contract, not arbitrarily dereferenceable untrusted addresses.
 
@@ -270,4 +275,4 @@ Acceptance gates (the test results below cover bounded cases, not every possible
 5. Build one generic host.wasm once. Load package A with Simple32 base+fast, then package B with a second ISA and two CPU rows, independently different widths/control encoding or ABI. No target native source or extra Wasm module in host. Both packages exercise ABI procedure CALLs and cross-object resolution. Record exact commands, package hashes and unchanged host SHA-256.
 6. Change valid external encoding/immediate/width rules, recompute branches through program logic and observe predicted output/result change with unchanged host hash. Separately malformed mutation rejects. Generic writer structural ELF validation is additional to raw event equivalence; object serialization does not prove arbitrary relocation semantics.
 
-Standalone runtime evidence: native/WASI loader tests cover 986 fixtures per platform; VM tests cover the 27 operations, bounded fuel/depth, queries, events, fixups and allocation failures. One generic host, built without native target encoders, loads simple32 and word32 packages (two CPUs each), produces real ELF, links and executes to 42. Simple32's six full/caller/callee ELF outputs match the separate native source oracle byte-for-byte. A valid external CONST-width mutation changes text by 20 bytes and its branch target by 8 with the host unchanged. Serialized output cap 64 rejects without creating or replacing output, enforced by the integrating writer capacity. This is not exhaustive verification or main xhcc package/CLI acceptance; those remain separate work.
+Standalone runtime evidence: native/WASI loader tests cover 986 fixtures per platform; VM tests cover the 27 operations, bounded fuel/depth, queries, events, fixups and allocation failures. One generic host, built without native target encoders, loads simple32 and word32 packages (two CPUs each), produces real ELF, links and executes to 42. Simple32's six full/caller/callee ELF outputs match the separate native source oracle byte-for-byte. A valid external CONST-width mutation changes text by 20 bytes and its branch target by 8 with the host unchanged. Serialized output cap 64 rejects without creating or replacing output, enforced by the integrating writer capacity. This is not exhaustive verification. The separate production CLI suite now also verifies real C cross-TU symbols and objects on three compiler applications with unchanged binaries; it does not provide new-ISA linking in xhlinker or full language coverage.

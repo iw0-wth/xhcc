@@ -214,9 +214,9 @@ static const XhEngineIrBlock twice_block={0,0,5};
 static const XhEngineIrInstruction add_code[]={I(LOCAL_GET,I32,0),I(CONST,I32,2),I(BINARY,I32,XH_ENGINE_IR_ADD),I(RETURN,I32,0)};
 static const XhEngineIrBlock add_block={0,0,4};
 static const XhEngineIrFunction functions[]={
- {1,XH_ENGINE_IR_FUNCTION_EXPORT,T,0,1,one_local,12,entry_code,4,entry_blocks},
- {2,0,T,1,2,two_locals,5,twice_code,1,&twice_block},
- {3,0,T,1,1,one_local,4,add_code,1,&add_block}};
+ {1,XH_ENGINE_IR_FUNCTION_EXPORT,T,0,1,one_local,12,entry_code,4,entry_blocks,NULL},
+ {2,0,T,1,2,two_locals,5,twice_code,1,&twice_block,NULL},
+ {3,0,T,1,1,one_local,4,add_code,1,&add_block,NULL}};
 static const XhEngineIrModule module={XH_ENGINE_IR_VERSION,0,XH_ENGINE_IR_MODULE_HAS_ENTRY,1,3,functions};
 static void scalar_cases(const char *cpu,int fast){
  /* Both signed/unsigned LT boundaries, modulo arithmetic, SUB and DROP. */
@@ -230,8 +230,8 @@ static void scalar_cases(const char *cpu,int fast){
   XhEngineIrInstruction code[]={{XH_ENGINE_IR_CONST,U,123},{XH_ENGINE_IR_DROP,U,0},
    {XH_ENGINE_IR_CONST,cases[k].type,cases[k].a},{XH_ENGINE_IR_CONST,cases[k].type,cases[k].b},
    {XH_ENGINE_IR_BINARY,cases[k].type,cases[k].op},{XH_ENGINE_IR_RETURN,rt,0}};
-  XhEngineIrBlock block={0,0,6};XhEngineIrFunction f={70,0,rt,0,0,NULL,6,code,1,&block};
-  XhEngineIrModule m={1,0,0,0,1,&f};Object o={0};Object *objects[]={&o};Image im;Memory mem={0};mem.budget=100000;
+  XhEngineIrBlock block={0,0,6};XhEngineIrFunction f={70,0,rt,0,0,NULL,6,code,1,&block,NULL};
+  XhEngineIrModule m={XH_ENGINE_IR_VERSION,0,0,0,1,&f};Object o={0};Object *objects[]={&o};Image im;Memory mem={0};mem.budget=100000;
   REQUIRE(build(&o,&mem,cpu,&m)==XH_ENGINE_OK);REQUIRE(!mem.live && mem.frees==1);
   REQUIRE(link_raw(&im,objects,1)==0);REQUIRE(run(&im,address(&im,"f_70"),fast,&out)==0 && out==cases[k].result);
  }
@@ -249,8 +249,8 @@ int main(void){
   REQUIRE(run(&im,address(&im,"f_1"),!(int)k,&out)!=0);scalar_cases(cpus[k],(int)k);
  }
  /* Separate objects deliberately reuse symbol ID 3 for import and definition. */
- {XhEngineIrFunction fs[]={functions[0],functions[1],{3,XH_ENGINE_IR_FUNCTION_IMPORT,T,1,1,one_local,0,NULL,0,NULL}};
-  XhEngineIrFunction exported=functions[2];XhEngineIrModule cm={1,0,1,1,3,fs},em={1,0,0,0,1,&exported};
+ {XhEngineIrFunction fs[]={functions[0],functions[1],{3,XH_ENGINE_IR_FUNCTION_IMPORT,T,1,1,one_local,0,NULL,0,NULL,NULL}};
+  XhEngineIrFunction exported=functions[2];XhEngineIrModule cm={XH_ENGINE_IR_VERSION,0,1,1,3,fs},em={XH_ENGINE_IR_VERSION,0,0,0,1,&exported};
   exported.flags=XH_ENGINE_IR_FUNCTION_EXPORT;
   REQUIRE(build(&caller,&mem,cpus[1],&cm)==XH_ENGINE_OK);REQUIRE(build(&callee,&mem,cpus[1],&em)==XH_ENGINE_OK);
   objects[0]=&caller;REQUIRE(link_raw(&im,objects,1)!=0);objects[1]=&callee;
@@ -272,9 +272,17 @@ int main(void){
    REQUIRE(get32(im.text+caller.rels[1].offset)==caller.size);
   }
  }
+ /* Names resolve separate translation units even when their numeric IDs differ. */
+ {XhEngineIrFunction fs[]={functions[0],functions[1],{3,XH_ENGINE_IR_FUNCTION_IMPORT,T,1,1,one_local,0,NULL,0,NULL,"increment"}};
+  XhEngineIrFunction exported=functions[2];XhEngineIrModule cm={XH_ENGINE_IR_VERSION,0,1,1,3,fs},em={XH_ENGINE_IR_VERSION,0,0,0,1,&exported};
+  Object a={0},b={0};fs[0].name="entry";fs[1].name="twice";exported.name="increment";exported.symbol_id=77;exported.flags=XH_ENGINE_IR_FUNCTION_EXPORT;
+  REQUIRE(build(&a,&mem,cpus[1],&cm)==XH_ENGINE_OK);REQUIRE(build(&b,&mem,cpus[1],&em)==XH_ENGINE_OK);
+  REQUIRE(!strcmp(a.syms[2].name,"increment") && !strcmp(b.syms[0].name,"increment"));
+  objects[0]=&a;objects[1]=&b;REQUIRE(link_raw(&im,objects,2)==0);REQUIRE(run(&im,address(&im,"entry"),1,&out)==0 && out==42);
+ }
  /* Identical LOCAL names in two objects remain distinct, including self refs. */
  {Object a={0},b={0};XhEngineIrFunction fs[]={functions[0],functions[1],functions[2]};
-  XhEngineIrModule m=module;fs[0].flags=0;m.flags=0;m.entry_symbol_id=0;m.functions=fs;
+  XhEngineIrModule m=module;fs[0].flags=0;fs[0].name="local_entry";fs[1].name="local_twice";fs[2].name="local_add";m.flags=0;m.entry_symbol_id=0;m.functions=fs;
   REQUIRE(build(&a,&mem,cpus[1],&m)==XH_ENGINE_OK);
   REQUIRE(build(&b,&mem,cpus[1],&m)==XH_ENGINE_OK);objects[0]=&a;objects[1]=&b;
   REQUIRE(link_raw(&im,objects,2)==0 && im.ns==6);
@@ -296,8 +304,8 @@ int main(void){
  }
  /* Recursion is legal IR: execution must fail at the documented frame bound. */
  {XhEngineIrInstruction code[]={I(DIRECT_CALL,I32,9),I(RETURN,I32,0)};
-  XhEngineIrBlock block={0,0,2};XhEngineIrFunction f={9,0,T,0,0,NULL,2,code,1,&block};
-  XhEngineIrModule m={1,0,0,0,1,&f};Object o={0};objects[0]=&o;
+  XhEngineIrBlock block={0,0,2};XhEngineIrFunction f={9,0,T,0,0,NULL,2,code,1,&block,NULL};
+  XhEngineIrModule m={XH_ENGINE_IR_VERSION,0,0,0,1,&f};Object o={0};objects[0]=&o;
   REQUIRE(build(&o,&mem,cpus[0],&m)==XH_ENGINE_OK);REQUIRE(link_raw(&im,objects,1)==0);
   REQUIRE(run(&im,address(&im,"f_9"),0,&out)!=0);
  }
@@ -306,16 +314,16 @@ int main(void){
     I(CONST,U32,0),I(BRANCH_IF,VOID,2),I(CONST,I32,42),I(RETURN,I32,0),I(CONST,I32,99),I(RETURN,I32,0)};
   XhEngineIrInstruction vcode[]={I(LOCAL_GET,I32,0),I(DROP,I32,0),I(RETURN,VOID,0)};
   XhEngineIrBlock ablocks[]={{0,0,4},{1,4,2},{2,6,2}},vb={0,0,3};
-  XhEngineIrFunction fs[]={{0,0,T,0,0,NULL,8,acode,3,ablocks},
-   {UINT32_MAX,0,XH_ENGINE_IR_VOID,1,1,one_local,3,vcode,1,&vb}};
-  XhEngineIrModule m={1,0,0,0,2,fs};Object o={0};objects[0]=&o;
+  XhEngineIrFunction fs[]={{0,0,T,0,0,NULL,8,acode,3,ablocks,NULL},
+   {UINT32_MAX,0,XH_ENGINE_IR_VOID,1,1,one_local,3,vcode,1,&vb,NULL}};
+  XhEngineIrModule m={XH_ENGINE_IR_VERSION,0,0,0,2,fs};Object o={0};objects[0]=&o;
   REQUIRE(build(&o,&mem,cpus[1],&m)==XH_ENGINE_OK);REQUIRE(link_raw(&im,objects,1)==0);
   REQUIRE(run(&im,address(&im,"f_0"),1,&out)==0 && out==42);
  }
  /* A valid infinite IR loop is stopped by fuel, without allocating frames. */
  {XhEngineIrInstruction code[]={I(BRANCH,VOID,0)};XhEngineIrBlock b={0,0,1};
-  XhEngineIrFunction f={8,0,XH_ENGINE_IR_VOID,0,0,NULL,1,code,1,&b};
-  XhEngineIrModule m={1,0,0,0,1,&f};Object o={0};objects[0]=&o;
+  XhEngineIrFunction f={8,0,XH_ENGINE_IR_VOID,0,0,NULL,1,code,1,&b,NULL};
+  XhEngineIrModule m={XH_ENGINE_IR_VERSION,0,0,0,1,&f};Object o={0};objects[0]=&o;
   REQUIRE(build(&o,&mem,cpus[0],&m)==XH_ENGINE_OK);REQUIRE(link_raw(&im,objects,1)==0);
   REQUIRE(run(&im,address(&im,"f_8"),0,&out)!=0);
  }

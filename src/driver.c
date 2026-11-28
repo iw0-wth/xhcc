@@ -944,7 +944,8 @@ int xh_driver_main(int argc, char **argv) {
     if (o->record_sysv_abi && strcmp(o->target, "x86_64")) {
       result = fail(o->use_sysv_abi_plan ? "-fuse-sysv-abi-plan requires x86_64" : "-frecord-sysv-abi requires x86_64 (IR metadata only)", 0); goto done;
     }
-    if (query == 1) puts(!strcmp(o->target, "arm") ? "arm-none-eabi" :
+    if (query == 1 && xh_package_program()) puts(o->target);
+    else if (query == 1) puts(!strcmp(o->target, "arm") ? "arm-none-eabi" :
       !strcmp(o->target, "x86_64") ? "x86_64-linux-gnu" :
       !strcmp(o->target, "x86") ? "i686-linux-gnu" :
       !strcmp(o->target, "riscv32") ? "riscv32-unknown-elf" : "xh-c");
@@ -964,6 +965,7 @@ int xh_driver_main(int argc, char **argv) {
     if(seen_c||seen_e||seen_s||compile_options||o->syntax_only||o->gen_depend||o->private_object||o->obj_ir){result=fail("ARM/RV32 ELF linking does not accept compilation/preprocessing options",0);goto done;}
     if(!o->output_path||!strcmp(o->output_path,"-")){result=fail("ARM/RV32 ELF linking requires -o FILE (stdout unsupported)",0);goto done;}
     if(xh_package_apply(root,tool,o)){result=1;goto done;}
+    if(xh_package_program()){result=fail("program engine linking is unsupported; use -c in xhcc, xhccn or xhccm",0);goto done;}
     if(strcmp(o->target,"arm")&&strcmp(o->target,"riscv32")){result=fail("modern ELF linking currently supports ARM and riscv32 only",0);goto done;}
     if(explicit_cpu)o->cpu=explicit_cpu;
     if(validate_cpu(o,arm_flags)){result=1;goto done;}
@@ -1035,6 +1037,17 @@ int xh_driver_main(int argc, char **argv) {
     result = 1;
     goto done;
   }
+  if (xh_package_program()) {
+    const XhPackageProgram *program=xh_package_program();
+    o->program_engine=1;
+    if (explicit_cpu) o->cpu=explicit_cpu;
+    if ((!seen_c&&!o->syntax_only) || seen_e || seen_s || o->deps_only ||
+        o->private_object || o->obj_ir || o->record_sysv_abi || width || arch ||
+        arm_flags || softfp || fpu || (abi&&strcmp(abi,program->abi))) {
+      result=fail("program engine requires C -c or -fsyntax-only; requested mode or architecture options are unsupported",0);
+      goto done;
+    }
+  } else {
   if (o->record_sysv_abi && strcmp(o->target, "x86_64")) {
     result = fail(o->use_sysv_abi_plan ? "-fuse-sysv-abi-plan requires x86_64" : "-frecord-sysv-abi requires x86_64 (IR metadata only)", 0); goto done;
   }
@@ -1073,6 +1086,7 @@ int xh_driver_main(int argc, char **argv) {
     g_config.fpu_type = fpu;
   } else if (fpu && strcmp(fpu, "SoftVFP")) {
     result = fail("hardware -mfpu requires -mfloat-abi=softfp", 0); goto done;
+  }
   }
   if (o->verbose) config_print();
   {

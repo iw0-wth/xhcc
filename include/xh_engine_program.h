@@ -13,6 +13,8 @@ typedef struct XhEngineProgram XhEngineProgram;
 XhEngineStatus xh_engine_program_load(const void *wire, size_t size,
     const XhEngineServices *services, XhEngineProgram **program);
 const XhEngineDesc *xh_engine_program_descriptor(const XhEngineProgram *program);
+/* Opaque package ABI metadata (MANIFEST word 19), or zero for NULL. */
+uint32_t xh_engine_program_abi_id(const XhEngineProgram *program);
 /* Package serialized-object budget (LIMITS word 23), or zero for NULL.
  * An integrating object sink MUST bound serialization by min(this capacity,
  * caller capacity) to enforce the package's object-file-size promise. The VM

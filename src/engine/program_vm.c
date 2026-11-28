@@ -207,6 +207,15 @@ static int query(Vm *v, uint32_t prop, const uint32_t *w, uint32_t *out) {
   if (w[1] >= m->function_count)
     return -1;
   f = &m->functions[w[1]];
+  if (prop == 58 || prop == 59) {
+    uint32_t len = 0;
+    if (f->name)
+      while (len <= XH_ENGINE_IR_MAX_NAME_BYTES && f->name[len]) ++len;
+    if (len > XH_ENGINE_IR_MAX_NAME_BYTES || (prop == 58 ? w[2] != 0 : w[2] >= len))
+      return -1;
+    *out = prop == 58 ? len : (uint32_t)(unsigned char)f->name[w[2]];
+    return 0;
+  }
   if (prop >= 16 && prop <= 22) {
     if (w[2])
       return -1;

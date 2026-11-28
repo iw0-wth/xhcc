@@ -644,6 +644,15 @@ void preproc_add_include_dir(const char *dir) {
 static int  g_target_id = 0;                 /* 0 = arm (default backend) */
 static const char *g_target_name = "arm";
 
+#ifdef XHCC
+static const char *g_program_cpu;
+void preproc_set_program_target(const char *target, const char *cpu) {
+    g_target_id = 5;
+    g_target_name = target;
+    g_program_cpu = cpu;
+}
+#endif
+
 void preproc_set_target(const char *backend_name) {
     const char *n = (backend_name && backend_name[0]) ? backend_name : "arm";
     g_target_name = n;
@@ -2657,16 +2666,14 @@ static int pp_initialize(void) {
     else if (g_target_id == 1) add_object_macro("__ARKCC_TARGET_X86", "1");
     else if (g_target_id == 2) add_object_macro("__ARKCC_TARGET_X86_64", "1");
     else if (g_target_id == 3) add_object_macro("__ARKCC_TARGET_RISCV32", "1");
-    else                       add_object_macro("__ARKCC_TARGET_C", "1");
+    else if (g_target_id == 4) add_object_macro("__ARKCC_TARGET_C", "1");
     {
         /* "arm", "x86", "x86_64", "riscv32" or "c" as a string literal. */
         static const char *quoted[5] = {
             "\"arm\"", "\"x86\"", "\"x86_64\"", "\"riscv32\"", "\"c\""
         };
-        int tid = (g_target_id < 0 || g_target_id > 4) ? 0 : g_target_id;
-        add_object_macro("__ARKCC_TARGET_NAME", quoted[tid]);
-        g_target_name = "arm";
-        (void)g_target_name;
+        if (g_target_id >= 0 && g_target_id < 5)
+            add_object_macro("__ARKCC_TARGET_NAME", quoted[g_target_id]);
     }
     if (g_target_id == 2) preproc_define("__sizeof_ptr", "8");
     if (g_target_id != 0) {
@@ -2713,8 +2720,26 @@ static int pp_initialize(void) {
 #ifdef XHCC
     {
         static const char *engines[]={"arm","x86","x86_64","riscv32","c"};
-        const XhTargetDescriptor *td=xh_target_rules_get(engines[g_target_id>=0&&g_target_id<5?g_target_id:0]);
+        const XhTargetDescriptor *td = g_target_id == 5 ? 0 :
+            xh_target_rules_get(engines[g_target_id>=0&&g_target_id<5?g_target_id:0]);
         int mi;
+        if (g_target_id == 5) {
+            const char *values[2] = {g_target_name, g_program_cpu};
+            const char *names[2] = {"__XHCC_TARGET_ID__", "__XH_ENGINE_CPU__"};
+            preproc_define("__XH_ENGINE__", "1");
+            preproc_define("__ORDER_LITTLE_ENDIAN__", "1234");
+            preproc_define("__ORDER_BIG_ENDIAN__", "4321");
+            preproc_define("__ORDER_PDP_ENDIAN__", "3412");
+            preproc_define("__BYTE_ORDER__", "__ORDER_LITTLE_ENDIAN__");
+            for (mi = 0; mi < 2; ++mi) {
+                char identity[68]; int k;
+                identity[0] = '"';
+                for (k=0; values[mi] && values[mi][k] && k<64; ++k) identity[k+1]=values[mi][k];
+                identity[k+1]='"'; identity[k+2]=0;
+                preproc_define(names[mi], identity);
+                if (!mi) preproc_define("__ARKCC_TARGET_NAME", identity);
+            }
+        } else {
         if(!td)return -1;
         /* GCC-compatible order constants; byte order follows the validated
          * target descriptor. Ordered user -D/-U actions are applied below. */
@@ -2724,6 +2749,7 @@ static int pp_initialize(void) {
         preproc_define("__BYTE_ORDER__", td->little_endian ? "__ORDER_LITTLE_ENDIAN__" : "__ORDER_BIG_ENDIAN__");
         {char identity[68];identity[0]='"';for(mi=0;td->id[mi]&&mi<64;mi++)identity[mi+1]=td->id[mi];identity[mi+1]='"';identity[mi+2]=0;preproc_define("__XHCC_TARGET_ID__",identity);}
         for(mi=0;mi<td->macro_count;mi++)preproc_define(td->macros[mi].name,td->macros[mi].value);
+        }
     }
     /* -undef removes compiler/package presets, not language-standard macros
      * or required target/va internal protocol markers. User actions come last. */

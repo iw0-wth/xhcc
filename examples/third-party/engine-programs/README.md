@@ -2,7 +2,7 @@
 
 This is a standalone SDK integration fixture. The main `xhcc` command does not
 load these packages yet. The host accepts package path, CPU name, neutral input
-fixture selection (`full`, `caller`, `callee`) and output ELF path from argv.
+fixture selection (`full`, `caller`, `callee`, `named-caller`, `named-callee`) and output ELF path from argv.
 It reads wire bytes, calls the checked loader, obtains its descriptor and invokes
 `xh_engine_compile`. The ordinary generic ELF writer produces real ELF32 RELA.
 
@@ -26,8 +26,13 @@ The test builds each generic host exactly once. Its complete source list is:
 wire assembler. CPU names, target instructions, width tables, prologues, calls,
 returns, function-relative branch calculations and relocation choices belong to
 these external programs. Function code queries all module symbols during the
-callback and copies numeric facts into private memory. Finalize constructs
-`f_<symbol_id>` names with FORMAT and emits pointer-free descriptors. Each ABI
+callback and copies numeric facts and function-name bytes into private memory once.
+IR v2 query epoch 2 queries 58/59 provide name lengths and checked bytes; the
+program saves explicit lengths and copies up to 64 bytes per function to
+`[8192,9216)`, separate from pass offsets and event scratch. Finalize has no IR
+access: it emits saved name ranges or uses FORMAT for anonymous
+`f_<symbol_id>` names, producing pointer-free descriptors. Wire encoding remains V1
+and the host API is version 3. Each ABI
 role is an actual called procedure with necessary emitted bytes; private counters
 also require prologue/return coverage and call coverage for modules with calls.
 
@@ -45,11 +50,13 @@ and invokes ABI procedures. Target consumers remain external Python code.
 
 For every CPU the independent consumer reads ELF sections, symbols and RELA,
 links the caller and callee objects, and executes to 42. The full three-function
-fixture also executes to 42. Swapping CPU decoders rejects the output.
+fixture also executes to 42. Named pairs use caller import ID 3 and callee
+definition ID 77, emit the actual ELF name `increment`, and execute from `entry`
+in both object orders. Their names come entirely from program IR queries. Swapping CPU decoders rejects the output.
 
 `oracle.c` is compiled in a separate offline oracle command with the old native
-Simple32 source. Its full/caller/callee ELF files must match the external-program
-ELFs byte for byte on both CPUs. Neither its source nor its native target encoder
+Simple32 source. Its anonymous and named caller/callee ELF files must match the external-program
+ELFs byte for byte on both CPUs; the original six anonymous ELF comparisons remain unchanged. Neither its source nor its native target encoder
 is part of the generic host build.
 
 The valid Simple32 variant changes base CONST from 8 to 12 bytes and uses a new

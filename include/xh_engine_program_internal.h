@@ -2,6 +2,7 @@
 #define XH_ENGINE_PROGRAM_INTERNAL_H
 #include "xh_engine_program.h"
 /* Shared loader/VM representation; never serialized with sizeof. */
+#define XH_ENGINE_PROGRAM_QUERY_EPOCH 2u
 enum XhEngineProgramLimit {
  XH_EP_PRIVATE_BYTES, XH_EP_BUFFER_COUNT, XH_EP_BUFFER_CAPACITY,
  XH_EP_LABELS, XH_EP_FIXUPS, XH_EP_SECTIONS, XH_EP_SYMBOLS,

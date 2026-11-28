@@ -93,6 +93,8 @@ typedef struct {
     const char *forced_includes[ARK_PP_MAX_INC_DIRS];
     int forced_include_count;
     const char *depend_target;
+    /* Set only after a successful modern program-package apply. */
+    int program_engine;
     int private_object;
     int no_stdinc;
     int memory_report;

@@ -38,7 +38,7 @@ static int name(const uint8_t *s, uint32_t size, uint32_t off, uint32_t len,
 }
 static int property(uint32_t x) {
  return (x>=1&&x<=5)||(x>=16&&x<=23)||x==32||(x>=40&&x<=42)||
-        (x>=48&&x<=50)||x==56||x==57;
+        (x>=48&&x<=50)||(x>=56&&x<=59);
 }
 static int instruction(const XhEngineProgram *p, uint32_t pc, uint32_t lo, uint32_t hi) {
  const uint8_t *q=p->code+16*pc;
@@ -96,8 +96,8 @@ static XhEngineStatus decode(XhEngineProgram *p) {
  uint8_t coverage[4096]={0};
  XhEngineDesc *d=&p->desc;
  if(word(w,0)!=0x50454858 || word(w,1)!=1 || word(w,2)!=256 ||
-    word(w,3)!=p->wire_size || word(w,4)!=XH_ENGINE_API_VERSION || word(w,5)!=1 ||
-    word(w,6)!=1 || word(w,7)||word(w,8)!=16 || word(w,13)!=3 ||
+    word(w,3)!=p->wire_size || word(w,4)!=XH_ENGINE_API_VERSION || word(w,5)!=XH_ENGINE_IR_VERSION ||
+    word(w,6)!=XH_ENGINE_PROGRAM_QUERY_EPOCH || word(w,7)||word(w,8)!=16 || word(w,13)!=3 ||
     word(w,17)!=UINT32_MAX || word(w,18)!=UINT32_MAX || word(w,19))return XH_ENGINE_INVALID;
  for(i=38;i<64;i++)if(word(w,i))return XH_ENGINE_INVALID;
  p->instruction_count=word(w,9);p->procedure_count=word(w,10);
@@ -171,7 +171,7 @@ static XhEngineStatus decode(XhEngineProgram *p) {
   for(k=j;k<n;k++)if(!instruction(p,k,j,n))return XH_ENGINE_INVALID;
   k=word(p->code+16*(n-1),0);if(k!=12&&k!=15&&k!=16)return XH_ENGINE_INVALID;
  }
- d->struct_size=sizeof(*d);d->api_version=XH_ENGINE_API_VERSION;d->ir_version=1;
+ d->struct_size=sizeof(*d);d->api_version=XH_ENGINE_API_VERSION;d->ir_version=XH_ENGINE_IR_VERSION;
  d->preflight=xh_engine_program_vm_preflight;
  d->cpus=p->cpus;d->format.relocations=p->relocations;
  d->implementation=p;d->open=xh_engine_program_vm_open;
@@ -196,6 +196,7 @@ XhEngineStatus xh_engine_program_load(const void *wire,size_t size,
  *out=p;return XH_ENGINE_OK;
 }
 const XhEngineDesc *xh_engine_program_descriptor(const XhEngineProgram *p) {return p?&p->desc:NULL;}
+uint32_t xh_engine_program_abi_id(const XhEngineProgram *p) { return p ? p->abi_id : 0; }
 size_t xh_engine_program_object_capacity(const XhEngineProgram *p) {
  return p ? p->limits[XH_EP_OBJECT_BYTES] : 0;
 }
