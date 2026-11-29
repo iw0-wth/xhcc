@@ -29,7 +29,7 @@ arkcc 有 legacy 内置链接器；xhcc/xhccm 保留私有对象链接、部分�
 | --- | --- | --- |
 | P0 最高优先 | [第三方架构级引擎](third-party-engine-v1-plan.md) | 完成独立引擎合同、中立函数 IR、通用对象出口及受限引擎程序执行。最终以同一宿主 Wasm 仅增加外部包支持新 ISA 子集验收；源码 SDK 与配置模板均不能替代此条件 |
 | P1 | [PC make＋xhcc 工程回归](micropython-mcu-build-plan.md) | 新引擎通路接入后重新验证全对象、ELF/BIN、增量和 REPL。原仓库只读，实际操作仅在 SD 完整副本 |
-| P2 当前推进 | 编译任务 RAM 5～6 MiB 阶段目标 | PC make 固件和 REPL 已重验；首项 ARM 静态索引共享实测省 128 KiB，140 对象与新固件字节不变。继续量化 arena 生命周期及静态/堆/栈，并另计运行时开销；尚未达到总任务目标 |
+| P2 当前推进 | 编译任务 RAM 5～6 MiB 阶段目标 | PC make 固件和 REPL 已重验；ARM 静态索引共享实测省 128 KiB；声明容器回收使最大 TU arena 再降 695520 字节，另增 2892 字节临时 scratch 请求。两项均以真实对象差分验证，不把 arena 当总任务 RAM。继续量化 arena 生命周期及静态/堆/栈，并另计运行时开销；尚未达到总任务目标 |
 | P3 | xhccm 完整编译 MicroPython | 在已验证流程上补真实 Makefile 兼容、有界大图和长列表、生成依赖、全固件与增量验收 |
 | 已验证，持续维护 | 原子输出、make 重复依赖和 RV32 系统指令外置 | 本批故障注入、GNU 行为对照、规则变体同 SHA 执行、完整回归及 SD 测试均通过；不代表完整 GNU make 或完整目标 ISA |
 | 已实现首版，继续扩展 | [ARM/RV32 共享标准 ELF 链接器](elf-linker-first-stage.md) | 显式对象、符号解析、受检脚本布局、ARM REL/RV32 RELA、ET_EXEC/binary 已接入；后续扩展目标/重定位/归档/运行库及脚本语法，各项单独验收 |

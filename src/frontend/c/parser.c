@@ -26,6 +26,10 @@
 #include "config.h"
 #include "arkcc_config.h"
 #include "diag.h"
+#include <stdlib.h>
+
+static void decl_scratch_begin(void);
+static void decl_scratch_end(void);
 
 static AstNode *parse_top_decl(Parser *p);
 static AstNode *parse_block(Parser *p);
@@ -178,6 +182,7 @@ AstNode *parse_program(Lexer *lex) {
     Parser p;
     AstNode *prog;
 
+    decl_scratch_begin();
     p.lex = lex;
     p.error_count = 0;
 
@@ -230,6 +235,7 @@ AstNode *parse_program(Lexer *lex) {
      * wrong thing (or crashes), which is worse than refusing to build. */
     /* No extra line here: armcc's own summary is printed once, by
      * diag_shutdown(). The exit code carries the failure. */
+    decl_scratch_end();
     if (p.error_count > 0) return 0;
     return prog;
 }
@@ -827,10 +833,12 @@ AstNode *parse_asm_operand_expr(Lexer *lex) {
     AstNode *expr;
     p.lex = lex;
     if (lexer_peek(lex).kind != TOK_LPAREN) return 0;
+    decl_scratch_begin();
     lexer_advance(lex);
     expr = parse_assign_expr(&p);
-    if (p.error_count || lexer_peek(lex).kind != TOK_RPAREN) return 0;
-    lexer_advance(lex);
+    if (p.error_count || lexer_peek(lex).kind != TOK_RPAREN) expr = 0;
+    else lexer_advance(lex);
+    decl_scratch_end();
     return expr;
 }
 
@@ -1891,6 +1899,143 @@ typedef struct DeclNode {
     int           name_line, name_col;
 } DeclNode;
 
+/* Declarator containers die at parse_declarator's return; their AST, Type,
+ * name and parameter payloads belong to the ordinary arena. Never rewind that
+ * arena here. Chunks retain stable addresses across nested parameter/type-name
+ * parsing, and are reused until the public parsing scope finishes. The parser
+ * already has process-global state and is not concurrently reentrant. */
+#ifndef ARK_DECL_SCRATCH_MAX_NODES
+#define ARK_DECL_SCRATCH_MAX_NODES 1024
+#endif
+/* This bounds helper storage, independently of stars per declarator level.
+ * Builds may lower the limit; raising it needs a separate stack/RAM audit. */
+#if ARK_DECL_SCRATCH_MAX_NODES < 1 || ARK_DECL_SCRATCH_MAX_NODES > 1024
+#error ARK_DECL_SCRATCH_MAX_NODES must be between 1 and 1024
+#endif
+#define DECL_SCRATCH_INITIAL 16
+
+typedef struct DeclChunk {
+    struct DeclChunk *next;
+    int capacity, used;
+    DeclNode nodes[];
+} DeclChunk;
+
+typedef struct {
+    DeclChunk *chunk;
+    int used, live;
+} DeclMark;
+
+static struct {
+    DeclChunk *head, *current;
+    int live, capacity, scopes, generation, registered;
+} g_decl_scratch;
+
+static void decl_scratch_cleanup(void) {
+    DeclChunk *chunk = g_decl_scratch.head;
+    while (chunk) {
+        DeclChunk *next = chunk->next;
+        free(chunk);
+        chunk = next;
+    }
+    g_decl_scratch.head = g_decl_scratch.current = 0;
+    g_decl_scratch.live = g_decl_scratch.capacity = 0;
+    g_decl_scratch.scopes = 0;
+}
+
+static void decl_scratch_fail(const char *reason) {
+    ark_log("[memory] declarator scratch %s: live=%d capacity=%d limit=%d nodes\n",
+            reason, g_decl_scratch.live, g_decl_scratch.capacity,
+            ARK_DECL_SCRATCH_MAX_NODES);
+    decl_scratch_cleanup();
+    ark_abort("declarator scratch exhausted");
+}
+
+static void decl_scratch_begin(void) {
+    int generation = mem_pool_generation();
+    /* Resetting the payload arena while a parser is active violates its caller
+     * contract. Do not silently discard live helpers in that situation. */
+    if (g_decl_scratch.scopes && generation != g_decl_scratch.generation) {
+        decl_scratch_fail("arena generation changed during parsing");
+        return;
+    }
+    if (!g_decl_scratch.scopes) {
+        decl_scratch_cleanup();
+        g_decl_scratch.generation = generation;
+        if (!g_decl_scratch.registered) {
+            if (atexit(decl_scratch_cleanup)) {
+                decl_scratch_fail("exit cleanup registration failed");
+                return;
+            }
+            g_decl_scratch.registered = 1;
+        }
+    }
+    g_decl_scratch.scopes++;
+}
+
+static void decl_scratch_end(void) {
+    if (--g_decl_scratch.scopes == 0) decl_scratch_cleanup();
+}
+
+static DeclMark decl_scratch_mark(void) {
+    DeclMark mark;
+    mark.chunk = g_decl_scratch.current;
+    mark.used = mark.chunk ? mark.chunk->used : 0;
+    mark.live = g_decl_scratch.live;
+    return mark;
+}
+
+static void decl_scratch_release(DeclMark mark) {
+    DeclChunk *chunk;
+    if (mark.chunk) mark.chunk->used = mark.used;
+    for (chunk = mark.chunk ? mark.chunk->next : g_decl_scratch.head;
+         chunk; chunk = chunk->next) chunk->used = 0;
+    g_decl_scratch.current = mark.chunk;
+    g_decl_scratch.live = mark.live;
+}
+
+static DeclNode *decl_scratch_alloc(void) {
+    DeclChunk *chunk = g_decl_scratch.current;
+    DeclNode *node;
+    if (g_decl_scratch.live >= ARK_DECL_SCRATCH_MAX_NODES) {
+        decl_scratch_fail("node limit exceeded");
+        return 0;
+    }
+    if (!chunk || chunk->used == chunk->capacity) {
+        DeclChunk *next = chunk ? chunk->next : g_decl_scratch.head;
+        if (!next) {
+            int capacity = chunk ? chunk->capacity : DECL_SCRATCH_INITIAL;
+            int remaining = ARK_DECL_SCRATCH_MAX_NODES - g_decl_scratch.capacity;
+            size_t bytes;
+            if (chunk && capacity <= remaining / 2) capacity *= 2;
+            if (capacity > remaining) capacity = remaining;
+            bytes = sizeof(DeclChunk) + (size_t)capacity * sizeof(DeclNode);
+            next = (DeclChunk *)malloc(bytes);
+            if (!next) {
+                decl_scratch_fail("allocation failed");
+                return 0;
+            }
+            next->next = 0;
+            next->capacity = capacity;
+            next->used = 0;
+            if (chunk) chunk->next = next;
+            else g_decl_scratch.head = next;
+            g_decl_scratch.capacity += capacity;
+        }
+        chunk = next;
+        g_decl_scratch.current = chunk;
+    }
+    node = &chunk->nodes[chunk->used++];
+    /* Reused containers must match mem_pool_alloc's zero-fill contract. */
+    {
+        unsigned char *bytes = (unsigned char *)node;
+        size_t i;
+        for (i = 0; i < sizeof(*node); i++) bytes[i] = 0;
+    }
+    g_decl_scratch.live++;
+    return node;
+}
+
+
 static void parse_param_list(Parser *p, AstNode ***out_params, int *out_count,
                              int *out_variadic, int line);
 static DeclNode *decl_parse(Parser *p, int top);
@@ -2109,7 +2254,7 @@ static void decl_parse_suffixes(Parser *p, DeclNode *n, int consume_paren) {
  * declarator, which is the only place a trailing parameter list is left for
  * the caller. */
 static DeclNode *decl_parse(Parser *p, int top) {
-    DeclNode *n = (DeclNode *)mem_pool_alloc((int)sizeof(DeclNode));
+    DeclNode *n = decl_scratch_alloc();
     n->vla_dim = -1;
     while (lexer_peek(p->lex).kind == TOK_MUL) {
         int ptr_vol = 0, ptr_const = 0, ptr_atomic = 0;
@@ -2232,6 +2377,7 @@ static int       g_decl_func_variadic;
 static int       g_decl_func_active;
 
 static Type *parse_declarator(Parser *p, Type *base, char **out_name) {
+    DeclMark mark = decl_scratch_mark();
     DeclNode *root, *leaf;
     Type *t;
     p->name_line = 0;
@@ -2247,6 +2393,8 @@ static Type *parse_declarator(Parser *p, Type *base, char **out_name) {
         g_decl_func_variadic = leaf->variadic;
         g_decl_func_active   = 1;
     }
+    /* Copy the leaf handoff first: only its containers are scratch. */
+    decl_scratch_release(mark);
     return t;
 }
 

@@ -45,6 +45,8 @@ attempt-10 以同一源码和 MCU profile 使用独立 4 MiB arena／16 MiB line
 
 ARM 文本后处理首项静态优化已测量：顺序执行且不嵌套的 R1、R3 与 copy-propagation 三个 pass 共用一对 8192 项整数索引，保留原字符 scratch 和容量。expanded xhccn 同预算 map 的 `.bss` 从 12394940 降到 12263868 字节，精确减少 131072 字节；没有迁移到 heap。生产 pass 污染、重复、8192/8193 行边界与 canary 专项通过。它不改变 32 MiB linear 或 8 MiB arena 配置，不证明 arena 峰值下降，也未达到 5～6 MiB 总任务 RAM 目标。优化后 attempt-13 已全新编译 140/140，对象 SHA 全部与 attempt-12 相同；最大 arena 实测 6042232 字节，比前批多 16 字节，只作观测，不宣称 arena 降低。该批新固件 Reset→main 和六阶段 REPL 已重新执行通过，CPU 完整初始化 `.data` 8016 字节、清零 BSS 2512 字节；新批次 ELF 与前批逐字节相同。验证范围仍限于明确的 MMIO 仿真模型，不是 STM32 真机或完整 Python 证明。
 
+声明节点 scratch 首次真实 TU 取证：`py/compile.c` 累计 3780 个 DeclNode，但最多同时存活 3 个，嵌套事务深度 2。Wasm32 的节点 sizeof 为 180、原 arena 对齐占用为 184 字节。稳定分块只回收容器，参数 AST、Type、name、ptypes 与 VLA bound 继续属于普通 arena。私有同 flags 编译的最终 arena high 从 6042232 降为 5346712，减少 695520 字节；对象与 attempt-13 逐字节相同。新 scratch 请求峰值 2892 字节（一次分配，解析出口释放），静态描述符增加 28 字节；allocator 内部开销未计，不能把 arena 减量直接当总任务净减。默认最多 1024 同时存活节点，可缩小测试配置；超限、OOM 和注册失败明确终止并清理。attempt-14 整工程已全新编译 140/140，对象 SHA 全部与 attempt-13 相同，最大 arena 同样实测 5346712 字节。新批次 ELF 与前批相同，Reset→main 与六阶段 REPL 已重新执行通过，`.data` 8016 字节及 BSS 2512 字节由 CPU 正确初始化，输入指纹前后不变。配置降档和完整运行时成本仍需后续验收，当前未证明 5～6 MiB 总任务目标。
+
 函数级编译、持久 IR 外存和分阶段 arena 分区是后续方案；必须先证明跨函数符号、类型、优化及诊断引用的生命周期，不能直接按函数清空共享池。以上计量仅是 arena，规则解析堆、文件缓冲、临时登记节点和运行时开销另计。
 
 比较资源外置前后时，应保持相同编译器、优化参数、构建 profile 和输入功能，分别保存 JSON，再比较主模块 `file_bytes`、声明线性内存、静态数据结束地址以及各包资源大小。单纯主模块变小不能证明总 RAM 下降。
