@@ -681,6 +681,26 @@ static void ark_fix_far_offset(AsmBuffer *b, int from) {
  */
 #define PP_MAX_LINES 8192
 
+/* The text passes below are phase-ordered in ark_*_function: peephole R1,
+ * peephole R3, then copy propagation (up to four complete rounds).  None of
+ * these helpers calls another pass or escapes its line-index storage, so the
+ * two index arrays can be reused by each pass.  Keep this storage static (the
+ * ARM/Thumb1 targets have no heap guarantee) and make the intended footprint
+ * explicit. */
+static union {
+    struct {
+        int ls[PP_MAX_LINES];
+        int ll[PP_MAX_LINES];
+    } lines;
+} g_text_pass_workspace;
+typedef char arm_text_pass_lines_size_must_match[
+    (sizeof g_text_pass_workspace.lines == 2u * PP_MAX_LINES * sizeof(int)) ? 1 : -1];
+
+static void pp_pass_lines(int **ls, int **ll) {
+    *ls = g_text_pass_workspace.lines.ls;
+    *ll = g_text_pass_workspace.lines.ll;
+}
+
 static int pp_enabled(void) {
     return g_config.enable_opt_peep ? 1 : 0;
 }
@@ -781,10 +801,11 @@ static void pp_copy_line(AsmBuffer *out, const char *p, int len) {
 static void pp_splice(AsmBuffer*b,int from,AsmBuffer*out){(void)arm_text_splice(b,from,out);}
 
 static void pp_r1(AsmBuffer *b, int from) {
-    static int ls[PP_MAX_LINES], ll[PP_MAX_LINES];
+    int *ls, *ll;
     AsmBuffer out;
     char t[256], u[256], mv[32];
     int n, i, changed = 0;
+    pp_pass_lines(&ls, &ll);
     n = pp_split_lines(b, from, ls, ll, PP_MAX_LINES);
     if (n < 0) return;
     asmbuf_init(&out);
@@ -825,10 +846,11 @@ static void pp_r1(AsmBuffer *b, int from) {
 }
 
 static void pp_r3(AsmBuffer *b, int from) {
-    static int ls[PP_MAX_LINES], ll[PP_MAX_LINES];
+    int *ls, *ll;
     AsmBuffer out;
     char t[256], u[256];
     int n, i, changed = 0;
+    pp_pass_lines(&ls, &ll);
     n = pp_split_lines(b, from, ls, ll, PP_MAX_LINES);
     if (n < 0) return;
     asmbuf_init(&out);
@@ -1069,10 +1091,11 @@ static int cp_op_ok(const char *m) {
 /* One walk over the function.  Returns the number of rewrites; the caller
  * repeats until it reaches zero, because a fold can expose another one. */
 static int cp_pass(AsmBuffer *b, int from) {
-    static int ls[PP_MAX_LINES], ll[PP_MAX_LINES];
+    int *ls, *ll;
     static char t[256], u[256];
     AsmBuffer out;
     int n, i, changed = 0;
+    pp_pass_lines(&ls, &ll);
     n = pp_split_lines(b, from, ls, ll, PP_MAX_LINES);
     if (n < 0) return 0;
     asmbuf_init(&out);

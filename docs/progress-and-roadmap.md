@@ -14,7 +14,8 @@
 - 模拟 SD 部署、直接编译、make、增量重建、CC 切换与资源哈希验证已接入；四个 Wasm 线性内存上限均为 4 MiB。
 - 真实 IR 重载执行、计划布局/函数源签名检查、诊断 pragma 的 TU 隔离和 arena 峰值统计修复均有独立回归。
 - 新增[语言中立 IR core v1](ir-core-v1.md)：独立类型/操作码、校验与编码，非 C 合成程序经现有后端执行验证。当前只覆盖 straight-line i32/u32 子集，五个现有引擎的整数 IR_BINARY 消费者已接入显式中立操作码边界；旧 IR 的 C Type/token 依赖尚未全部迁移。
-- 链接器新增受检 ASSERT 与 requested-heap 报告，类型范围不扩；[ARKOBJ 与旧链接器定位](arkobj-and-legacy-linker.md)区分格式、实现和内存实测。
+- 第三方程序包已经以固定宿主验证两个实验 ISA、各两种 CPU 的受限 C 编译；专用 xhlinker 按外部描述和重定位规则输出 ELF/binary，真实跨对象执行通过。旧原生后端全面迁移和完整 C/ABI 仍未完成。
+- 链接器新增受检 ASSERT 与 requested-heap 报告；[ARKOBJ 与旧链接器定位](arkobj-and-legacy-linker.md)区分格式、实现和内存实测。
 
 ## 链接器的准确状态
 
@@ -28,7 +29,7 @@ arkcc 有 legacy 内置链接器；xhcc/xhccm 保留私有对象链接、部分�
 | --- | --- | --- |
 | P0 最高优先 | [第三方架构级引擎](third-party-engine-v1-plan.md) | 完成独立引擎合同、中立函数 IR、通用对象出口及受限引擎程序执行。最终以同一宿主 Wasm 仅增加外部包支持新 ISA 子集验收；源码 SDK 与配置模板均不能替代此条件 |
 | P1 | [PC make＋xhcc 工程回归](micropython-mcu-build-plan.md) | 新引擎通路接入后重新验证全对象、ELF/BIN、增量和 REPL。原仓库只读，实际操作仅在 SD 完整副本 |
-| P2 | 编译任务 RAM 5～6 MiB 阶段目标 | 同一工程与行为基线分项测量，优化 arena 生命周期及静态/堆/栈，并另计运行时开销 |
+| P2 当前推进 | 编译任务 RAM 5～6 MiB 阶段目标 | PC make 固件和 REPL 已重验；首项 ARM 静态索引共享实测省 128 KiB，140 对象与新固件字节不变。继续量化 arena 生命周期及静态/堆/栈，并另计运行时开销；尚未达到总任务目标 |
 | P3 | xhccm 完整编译 MicroPython | 在已验证流程上补真实 Makefile 兼容、有界大图和长列表、生成依赖、全固件与增量验收 |
 | 已验证，持续维护 | 原子输出、make 重复依赖和 RV32 系统指令外置 | 本批故障注入、GNU 行为对照、规则变体同 SHA 执行、完整回归及 SD 测试均通过；不代表完整 GNU make 或完整目标 ISA |
 | 已实现首版，继续扩展 | [ARM/RV32 共享标准 ELF 链接器](elf-linker-first-stage.md) | 显式对象、符号解析、受检脚本布局、ARM REL/RV32 RELA、ET_EXEC/binary 已接入；后续扩展目标/重定位/归档/运行库及脚本语法，各项单独验收 |
