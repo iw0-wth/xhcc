@@ -1,0 +1,12 @@
+XHLINKTARGET 1
+name external-simple32
+machine 0xff00
+flags 0
+format ELF32LE
+relocation_format RELA
+func_align 1
+entry_align 1
+entry_bias 0
+relocation_count 1
+relocation 1 ABS32 4
+relocation_rules relocation.rules

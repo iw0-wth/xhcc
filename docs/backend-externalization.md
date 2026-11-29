@@ -2,7 +2,13 @@
 
 目标是所有后端目标专用规则与数据由独立包提供，主程序保留共享机制。当前不是完整目标的完成声明；以下区分已消费的外部规则和仍由C实现的算法。
 
-## 当前生产路径
+## 独立第三方引擎通路
+
+新增 program-v1 包通路使用受检引擎程序而非子 Wasm：包实现有界整数子集的 lowering、标量 ABI、编码和对象事件。三个编译应用已经能从真实 C 生成新架构对象；专用 xhlinker 通过外部链接描述及重定位规则生成 ET_EXEC/binary。固定应用哈希下，simple32/word32 各两种 CPU 的真实 C 跨对象执行得到 42。详见[验收计划](third-party-engine-v1-plan.md)、[程序 C 前端](program-c-frontend.md)和[外部链接样例](external-link-example.md)。
+
+这是架构扩展入口的有限子集验收，不代表下面五个旧引擎的全部 C 政策已迁移，也不是完整 C/ABI 或任意 ISA 能力承诺。
+
+## 既有原生引擎生产路径
 
 一个xhcc Wasm包含唯一C前端与IR。包用v3 manifest声明templates/encoding/selection，参数映射和资源按需读取，不运行子Wasm。
 

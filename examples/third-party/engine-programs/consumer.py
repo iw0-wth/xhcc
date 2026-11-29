@@ -36,16 +36,26 @@ def link(objects):
             struct.pack_into('<I',image,bases[oi]+at,candidates[0]['offset']+add)
     return image,symbols
 
-def execute(image,symbols,cpu,entry='f_1',variant=False):
+def execute(image,symbols,cpu,entry='f_1',variant=False,image_base=0):
+    # PCs, symbols and encoded CALL targets retain their real virtual addresses.
+    # Translate only memory accesses; never rewrite the linked ROM contents.
+    def offset(address, size):
+        at=address-image_base
+        assert 0<=at and at+size<=len(image), (address,size,image_base,len(image))
+        return at
+    def read(address,size):
+        at=offset(address,size);return image[at:at+size]
+    def unpack(fmt,address):
+        return struct.unpack_from(fmt,image,offset(address,struct.calcsize(fmt)))
     word=cpu.startswith('word32');fast=cpu.endswith(('fast','b'));frames=[];stack=[]
     byaddr={s['offset']:s for s in symbols}
     def enter(target):
         s=byaddr[target];pc=target
         if word:
-            magic,params,locals_,ret=struct.unpack_from('<4I',image,pc);assert magic==0x57333200+fast;pc+=16
-            types=struct.unpack_from('<'+'I'*locals_,image,pc);pc+=locals_*4
+            magic,params,locals_,ret=unpack('<4I',pc);assert magic==0x57333200+fast;pc+=16
+            types=unpack('<'+'I'*locals_,pc);pc+=locals_*4
         else:
-            magic,params,locals_,ret=image[pc:pc+4];assert magic==0xa3;pc+=4;types=image[pc:pc+locals_];pc+=locals_
+            magic,params,locals_,ret=read(pc,4);assert magic==0xa3;pc+=4;types=read(pc,locals_);pc+=locals_
         assert params<=len(stack) and all(t in (1,2) for t in types)
         args=stack[-params:] if params else []
         if params: del stack[-params:]
@@ -55,19 +65,19 @@ def execute(image,symbols,cpu,entry='f_1',variant=False):
         f=frames[-1];start,end,pc,locals_,stack,ret=f
         assert pc<end
         if word:
-            op,arg=struct.unpack_from('<II',image,pc);pc+=8;op-=fast
+            op,arg=unpack('<II',pc);pc+=8;op-=fast
             mapping={0x1100:'const',0x2200:'get',0x2300:'set',0x3000:'drop',0x4000:'br',0x4100:'brif',0x5000:'call',0x6000:'ret',0x7100:'add',0x7200:'sub',0x7300:'mul',0x7400:'eq',0x7500:'lti',0x7600:'ltu'}
             op=mapping[op]
         else:
-            op=image[pc];pc+=1;arg=0
+            op=read(pc,1)[0];pc+=1;arg=0
             if op in (0x10,0x11,0x12):
                 assert op==(0x11 if fast else (0x12 if variant else 0x10))
-                if not fast: assert image[pc:pc+3]==b'\x04\0\0';pc+=3
-                arg=struct.unpack_from('<I',image,pc)[0];pc+=4
+                if not fast: assert read(pc,3)==b'\x04\0\0';pc+=3
+                arg=unpack('<I',pc)[0];pc+=4
                 if op==0x12: pc+=4
                 op='const'
-            elif op in (0x20,0x21):arg=image[pc];pc+=1;op='get' if op==0x20 else 'set'
-            elif op in (0x50,0x51,0x60):arg=struct.unpack_from('<I',image,pc)[0];pc+=4;op={0x50:'br',0x51:'brif',0x60:'call'}[op]
+            elif op in (0x20,0x21):arg=read(pc,1)[0];pc+=1;op='get' if op==0x20 else 'set'
+            elif op in (0x50,0x51,0x60):arg=unpack('<I',pc)[0];pc+=4;op={0x50:'br',0x51:'brif',0x60:'call'}[op]
             else: op={0x30:'add',0x31:'sub',0x32:'mul',0x33:'eq',0x34:'lti',0x35:'ltu',0x40:'drop',0x70:'ret'}[op]
         f[2]=pc
         if op=='const': stack.append(arg)

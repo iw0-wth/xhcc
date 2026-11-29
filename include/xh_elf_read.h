@@ -19,6 +19,13 @@
 #define XH_ELF_SHT_ARM_EXIDX 0x70000001u
 #define XH_ELF_SHF_LINK_ORDER 0x80u
 typedef enum { XH_ELF_TARGET_ARM=0, XH_ELF_TARGET_RISCV32=1 } XhElfTarget;
+/* Generic structural policy; no engine, frontend or ISA metadata dependency.
+ * Currently ELF32LE RELA only. machine must be nonzero; flags match exactly. */
+typedef struct {
+    uint16_t machine;
+    uint32_t flags;
+    unsigned relocation_format;
+} XhElfModel;
 #define XH_ELF_SHN_UNDEF 0u
 #define XH_ELF_SHN_ABS 0xfff1u
 #define XH_ELF_SHN_COMMON 0xfff2u
@@ -60,6 +67,9 @@ typedef struct {
 /* ARM uses EABI5 REL; RV32 uses soft ABI flags=0 and RELA (no RVC/RVE).
  * The legacy open entry retains its ARM-only contract. */
 int xh_elf_open_target(const unsigned char *data,size_t len,XhElfTarget target,XhElfView *out);
+/* Generic RELA policy rejects ARM_EXIDX/link-order and has no implicit ISA
+ * relocation types. Alignment and relocation semantics belong to the linker. */
+int xh_elf_open_model(const unsigned char *data,size_t len,const XhElfModel *model,XhElfView *out);
 int xh_elf_open(const unsigned char *data, size_t len, XhElfView *out);
 /* Accessors require an unmodified successfully opened view and input. */
 int xh_elf_section(const XhElfView *view, unsigned index, XhElfSection *out);

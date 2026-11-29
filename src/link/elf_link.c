@@ -4,6 +4,7 @@
 #include "xh_arm_elf_reloc.h"
 #include "xh_rv_elf_reloc.h"
 #include "xh_ld_script.h"
+#include "xh_relocation.h"
 #include "flash_fs.h"
 #include <stdlib.h>
 #include <string.h>
@@ -47,6 +48,7 @@ static const Target rv_target={XH_ELF_TARGET_RISCV32,243,0,0};
 typedef struct {
     Obj obj[XH_ELF_LINK_MAX_OBJECTS];
     const Target *target;
+    const XhLinkTarget *model;
     Script *script;
 
     size_t used,limit,peak;
@@ -77,7 +79,11 @@ static unsigned char *load(Link *l,const char *path,int *len,XhElfView *v) {
     p=(unsigned char *)take(l,(size_t)n+1u); if(!p)return NULL;
     got=fs_read_file(path,(char *)p,n+1);
     if(got!=n || fs_file_size(path)!=n) { fail(l,"ELF input read failed or changed: %s",path);drop(l,p,(size_t)n+1u);return NULL; }
-    if(xh_elf_open_target(p,(size_t)n,l->target->id,v) || (l->target->thumb && xh_elf_validate_thumb(v))) { fail(l,"invalid or unsupported target ELF: %s",path);drop(l,p,(size_t)n+1u);return NULL; }
+    { XhElfModel model; int rc;
+      if(l->model){model.machine=l->model->machine;model.flags=l->model->flags;model.relocation_format=XH_ELF_SHT_RELA;rc=xh_elf_open_model(p,(size_t)n,&model,v);}
+      else rc=xh_elf_open_target(p,(size_t)n,l->target->id,v);
+    if(rc || (l->target->thumb && xh_elf_validate_thumb(v))) { fail(l,"invalid or unsupported target ELF: %s",path);drop(l,p,(size_t)n+1u);return NULL; }
+    }
     *len=n;return p;
 }
 static Sym *symbol(Link *l,unsigned index,Obj **owner) {
@@ -243,6 +249,22 @@ static int rv_reloc(Link *l,Obj *o,const XhElfView *v,unsigned relsec,const XhEl
     if(xh_rv_elf_rela_apply(r->type,image+dst->off,dst->size,r->offset,&c))return fail(l,"RV32 relocation range/encoding error (type %u)",(unsigned)r->type);
     return 0;
 }
+static int model_reloc(Link *l,Obj *o,const XhElfSection *rs,const XhElfRela *r,unsigned char *image) {
+    const XhLinkRelocation *rule=NULL;unsigned mapping;
+    Sec *dst=&o->sec[rs->info];XhRelocContext c;uint32_t value,place;unsigned thumb,weak;
+    for(mapping=0;mapping<l->model->relocation_count;mapping++)if(l->model->relocations[mapping].type==r->type){rule=&l->model->relocations[mapping];break;}
+    if(!rule)return fail(l,"undeclared model relocation %u",(unsigned)r->type);
+    if(r->offset>dst->size || rule->width>dst->size-r->offset)return fail(l,"model relocation outside section");
+    if(!dst->out)return 0;
+    if(dst->type==XH_ELF_SHT_NOBITS)return fail(l,"model relocation into NOBITS unsupported");
+    if(resolve(l,o->base+r->symbol,&value,&thumb,&weak))return -1;
+    if(plus(dst->addr,r->offset,&place))return fail(l,"model relocation place overflow");
+    memset(&c,0,sizeof(c));c.symbol=value;c.addend=(uint64_t)(int64_t)r->addend;c.place=place;
+    /* B is the lowest allocated VMA; no architecture-specific PC convention. */
+    {unsigned i,j;uint32_t base=UINT32_MAX;for(i=0;i<l->objects;i++)for(j=1;j<l->obj[i].ns;j++){Sec *s=&l->obj[i].sec[j];if(s->out && (s->flags&2u) && s->addr<base)base=s->addr;}c.image_base=base==UINT32_MAX?0:base;}
+    if(xh_relocation_apply(l->model->name,rule->rule_name,image+dst->off+r->offset,rule->width,0,&c))return fail(l,"model relocation rule failed (type %u, rule %s)",(unsigned)r->type,rule->rule_name);
+    return 0;
+}
 static int script_expr(Link *l,int expr,uint32_t dot,uint32_t *value) {
     return xh_ld_script_eval(&l->script->ir,expr,dot,script_lookup,l,value,l->err,l->errcap);
 }
@@ -388,8 +410,8 @@ static int validate_exidx(Link *l,unsigned n,const unsigned char *image) {
 static void phdr(unsigned char *p,uint32_t off,uint32_t vma,uint32_t lma,uint32_t filesz,uint32_t memsz,uint32_t flags) {
     w32(p,1);w32(p+4,off);w32(p+8,vma);w32(p+12,lma);w32(p+16,filesz);w32(p+20,memsz);w32(p+24,flags);w32(p+28,1);
 }
-int xh_elf_link_report(XhElfTarget target,const char *const *inputs,unsigned n,const XhElfLinkOptions *opt,char *err,size_t errcap,XhElfLinkReport *report) {
-    Link l;unsigned i,j,pass,outsec=1,locals=1,nsym=1;int result=-1;
+static int link_report(XhElfTarget target,const XhLinkTarget *model,const char *const *inputs,unsigned n,const XhElfLinkOptions *opt,char *err,size_t errcap,XhElfLinkReport *report) {
+    Link l;Target model_target;unsigned i,j,pass,outsec=1,locals=1,nsym=1;int result=-1;
     uint32_t text,data,lma,flashend,dataend,bssend,ramalign=1,flashsize,datasize,memsize;
     uint32_t dataoff,stroff,strsize=1,symoff,shoff,total,entry=0,common_addr;
     uint32_t symtabidx,strtabidx,commonidx=0,flatlen=0,flatbase=0,headerbytes=116,phnum=2;unsigned char *image=NULL;size_t imagebytes=0;
@@ -397,11 +419,25 @@ int xh_elf_link_report(XhElfTarget target,const char *const *inputs,unsigned n,c
     memset(&l,0,sizeof(l));l.err=err;l.errcap=errcap;l.limit=XH_ELF_LINK_MAX_MEMORY;
     if(report)memset(report,0,sizeof(*report));
     l.target=target==XH_ELF_TARGET_ARM?&arm_target:target==XH_ELF_TARGET_RISCV32?&rv_target:NULL;
+    if(model){memset(&model_target,0,sizeof(model_target));model_target.id=(XhElfTarget)2;model_target.machine=model->machine;model_target.flags=model->flags;l.target=&model_target;l.model=model;}
     if(!l.target)return fail(&l,"unsupported ELF link target");
     if(err && errcap)err[0]=0;
     if(!inputs || !n || n>XH_ELF_LINK_MAX_OBJECTS || !opt || !opt->output_path || !opt->output_path[0] || !strcmp(opt->output_path,"-"))return fail(&l,"invalid ELF link arguments/output");
     if(opt->output_format>1u)return fail(&l,"unsupported output format");
     if(opt->max_memory){if(opt->max_memory>XH_ELF_LINK_MAX_MEMORY)return fail(&l,"ELF memory budget exceeds configured linker maximum");l.limit=opt->max_memory;}
+    if(model) {
+        unsigned a=model->func_align,b=model->entry_align;
+        if(!a || a>65536u || (a&(a-1u)) || !b || b>65536u || (b&(b-1u)) || model->relocation_count>XH_LINK_TARGET_MAX_RELOCATIONS)return fail(&l,"invalid model alignment/relocation count");
+        for(i=0;i<model->relocation_count;i++) {
+            unsigned width=model->relocations[i].width;
+            if(width!=1u && width!=2u && width!=4u && width!=8u)return fail(&l,"invalid model relocation width");
+            for(j=0;j<i;j++)if(model->relocations[j].type==model->relocations[i].type)return fail(&l,"duplicate model relocation wire type");
+        }
+        if(model->relocation_count) {
+            if(!model->rule_path[0] || xh_relocation_set_path(model->name,model->rule_path))return fail(&l,"model relocation rules path missing or invalid");
+            for(i=0;i<model->relocation_count;i++)if(xh_relocation_rule_span(model->name,model->relocations[i].rule_name)!=model->relocations[i].width)return fail(&l,"model relocation rule missing or width mismatch: %s",model->relocations[i].rule_name);
+        }
+    }
     text=opt->text_addr?opt->text_addr:0x08000000u;data=opt->data_addr?opt->data_addr:0x20000000u;
     entryname=opt->entry_name?opt->entry_name:"_start";
     for(i=0;i<n;i++){if(!inputs[i] || scan(&l,inputs[i],&l.obj[i]))goto done;l.objects++;}
@@ -444,9 +480,20 @@ int xh_elf_link_report(XhElfTarget target,const char *const *inputs,unsigned n,c
 layout_ready:
     /* All input section bases must preserve their declared alignment. */
     for(i=0;i<n;i++)for(j=1;j<l.obj[i].ns;j++){Sec *s=&l.obj[i].sec[j];if((s->flags&2u) && (s->addr&(s->align-1u))){fail(&l,"section alignment error");goto done;}}
+    if(model)for(i=0;i<l.total_symbols;i++) {
+        Sym *s=symbol(&l,i,NULL);uint32_t value;unsigned t,u;
+        if(s->shndx && s->type==XH_ELF_STT_FUNC){
+            int32_t winner=s->winner;int rc;
+            /* Validate each definition, including a weak definition superseded
+             * by another object, rather than only its selected winner. */
+            s->winner=-1;rc=resolve(&l,i,&value,&t,&u);s->winner=winner;
+            if(rc)goto done;
+            if(value&(model->func_align-1u)){fail(&l,"model function alignment error: %s",symname(&l,i));goto done;}
+        }
+    }
     for(i=0;i<l.total_symbols;i++) {
         Sym *s=symbol(&l,i,NULL);
-        if(s->bind && !strcmp(symname(&l,i),entryname)) {unsigned t,u;Sym *def=s->winner<0?s:symbol(&l,(unsigned)s->winner,NULL);if(resolve(&l,i,&entry,&t,&u))goto done;if(def->type!=XH_ELF_STT_FUNC || !def->shndx || u || (l.target->thumb?!t:(entry&3u)!=0u)){fail(&l,"entry must be a defined aligned target function");goto done;}break;}
+        if(s->bind && !strcmp(symname(&l,i),entryname)) {unsigned t,u;Sym *def=s->winner<0?s:symbol(&l,(unsigned)s->winner,NULL);if(resolve(&l,i,&entry,&t,&u))goto done;if(def->type!=XH_ELF_STT_FUNC || !def->shndx || u || (model?(entry&(model->entry_align-1u))!=0u:(l.target->thumb?!t:(entry&3u)!=0u))){fail(&l,"entry must be a defined aligned target function");goto done;}break;}
     }
     if(i==l.total_symbols){fail(&l,"entry symbol not found: %s",entryname);goto done;}
     /* One output symbol per input symbol except the repeated null sentinel.
@@ -492,7 +539,7 @@ layout_ready:
         for(j=1;j<o->ns;j++) {
             XhElfSection r;uint32_t k;xh_elf_section(&v,j,&r);
             if(r.type==XH_ELF_SHT_RELA) {
-                for(k=0;k<r.size/12u;k++){XhElfRela a;xh_elf_rela(&v,j,k,&a);if(rv_reloc(&l,o,&v,j,&r,&a,image))goto object_bad;}
+                for(k=0;k<r.size/12u;k++){XhElfRela a;xh_elf_rela(&v,j,k,&a);if(model?model_reloc(&l,o,&r,&a,image):rv_reloc(&l,o,&v,j,&r,&a,image))goto object_bad;}
                 continue;
             }
             if(r.type!=9u)continue;
@@ -571,6 +618,13 @@ done:
     for(i=0;i<n;i++){Obj *o=&l.obj[i];drop(&l,o->sec,o->secbytes);drop(&l,o->sym,o->symbytes);drop(&l,o->names,o->namebytes);}
     if(report){report->peak_requested_bytes=l.peak;report->objects=l.objects;report->sections=l.total_sections;report->symbols=l.total_symbols;report->output_bytes=result?0:total;}
     return result;
+}
+int xh_elf_link_model_report(const char *const *inputs,unsigned n,const XhElfLinkOptions *opt,char *err,size_t errcap,XhElfLinkReport *report) {
+    if(!opt || !opt->generic_target){if(report)memset(report,0,sizeof(*report));if(err && errcap)snprintf(err,errcap,"generic link target missing");return -1;}
+    return link_report((XhElfTarget)2,opt->generic_target,inputs,n,opt,err,errcap,report);
+}
+int xh_elf_link_report(XhElfTarget target,const char *const *inputs,unsigned n,const XhElfLinkOptions *opt,char *err,size_t errcap,XhElfLinkReport *report) {
+    return link_report(target,NULL,inputs,n,opt,err,errcap,report);
 }
 int xh_elf_link(XhElfTarget target,const char *const *inputs,unsigned n,const XhElfLinkOptions *opt,char *err,size_t errcap) {
     return xh_elf_link_report(target,inputs,n,opt,err,errcap,NULL);

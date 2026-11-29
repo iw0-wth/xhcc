@@ -144,7 +144,7 @@ make 子集支持 24 个文本/控制/诊断函数、变量与替换引用、`ov
 
 ## 外部后端、内存与自举
 
-[包协议](docs/package-protocol.md) 注册工具别名、CPU、ABI 合同、头文件、选项与规则，既有引擎继续消费外部规则。独立的版本化外部程序通路允许第三方实现新 ISA 的有界整数子集，无需把该 ISA 加到原生 registry：包程序掌握 lowering、标量 ABI 过程、编码及重定位事件。[程序 C 前端](docs/program-c-frontend.md) 已接通三个编译应用的 `-c` 与语法检查；[运行时样例](examples/third-party/engine-programs/README.md) 用固定宿主验证两个独立 ISA、各两种 CPU。这不等于任意 C/ABI 覆盖，也未提供 xhlinker 的新 ISA 链接；旧原生引擎仍有 C 政策。详见[验收计划](docs/third-party-engine-v1-plan.md)、[外置化状态](docs/backend-externalization.md)与[后端移植指南](docs/skills/port-backend/SKILL.md)。
+[包协议](docs/package-protocol.md) 注册工具别名、CPU、ABI 合同、头文件、选项与规则，既有引擎继续消费外部规则。独立的版本化外部程序通路允许第三方实现新 ISA 的有界整数子集，无需把该 ISA 加到原生 registry：包程序掌握 lowering、标量 ABI 过程、编码及重定位事件。[程序 C 前端](docs/program-c-frontend.md) 已接通三个编译应用的 `-c` 与语法检查；[运行时样例](examples/third-party/engine-programs/README.md) 用固定宿主验证两个独立 ISA、各两种 CPU。专用 xhlinker 也已接通数据形式的[链接描述与重定位规则](docs/generic-engine-link.md)，[集成样例](docs/external-link-example.md)覆盖真实 C 到 ELF/binary 的执行。这不等于任意 C/ABI 覆盖；旧原生引擎仍有 C 政策。详见[验收计划](docs/third-party-engine-v1-plan.md)、[外置化状态](docs/backend-externalization.md)与[后端移植指南](docs/skills/port-backend/SKILL.md)。
 
 每个默认模块声明一个非共享 wasm32 线性内存，initial = maximum = 4 MiB，包含静态数据、C 栈、arena 与 libc 堆。运行时结构、字节码、宿主栈、WASI 和文件系统缓冲增加完整任务 RAM。该上限和桌面 RSS 均不能证明 MCU 可行性，详见 [资源测量](docs/resource-budget.md)。
 

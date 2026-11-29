@@ -9,7 +9,7 @@ The modern compiler driver can compile a bounded C integer subset using an exter
 | `xhcc` | `-c`, `-fsyntax-only` | Unsupported |
 | `xhccn` | `-c`, `-fsyntax-only` | Unsupported; linker is compiled out |
 | `xhccm` | The same compiler modes, including compiler calls from supported make rules | Unsupported |
-| `xhlinker` | No C compiler entry | New program ISA linking is unsupported; its existing ARM/RV32 link scope remains separate |
+| `xhlinker` | No C compiler entry | Explicit data-only `--link-target` plus relocation rules; see [generic descriptor linking](generic-engine-link.md). Existing ARM/RV32 policies remain separate |
 
 For example, a package root exposing an external tool named `toy32-gcc` can be invoked as follows. The package author supplies that tool and its program resource; the name is not a built-in compiler target.
 
@@ -33,7 +33,7 @@ C source -> shared streaming preprocessor -> parser -> semantic analysis
 
 The program route shares the production preprocessor, parser, semantic analyzer, diagnostics and spool cleanup. It does not duplicate a parser or send source through the legacy stack IR adapter. The typed adapter owns its neutral arrays and copied symbol names independently of the frontend arena, and releases them after the engine callbacks finish.
 
-Neutral IR version 2 carries the real C function names. Each module can assign its own numeric symbol IDs: a caller's imported `increment` and another module's exported `increment` need not share an ID. Program name queries expose these names to the engine, allowing independent objects to retain C external-linkage names rather than generated `f_ID` labels. The integration fixtures check distinct IDs across translation units with independent object readers and execution oracles; this does not add a production linker for those new ISAs.
+Neutral IR version 2 carries the real C function names. Each module can assign its own numeric symbol IDs: a caller's imported `increment` and another module's exported `increment` need not share an ID. Program name queries expose these names to the engine, allowing independent objects to retain C external-linkage names rather than generated `f_ID` labels. The integration fixtures check distinct IDs across translation units with independent object readers and execution oracles; the dedicated xhlinker descriptor path now separately verifies production ELF/binary linking for these fixtures, without changing this compiler application's native link dispatch.
 
 A package target is an opaque tool identity. The descriptor name identifies the engine implementation and can differ from that target. The selected program resource is checked against the frontend's supported data model, the package's numeric ABI ID and the selected CPU list. This binding does not infer an ISA from an ARM alias or from a descriptor name.
 

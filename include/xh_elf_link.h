@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "xh_elf_read.h"
+#include "xh_link_target.h"
 #ifndef XH_ELF_LINK_MAX_OBJECTS
 #define XH_ELF_LINK_MAX_OBJECTS 32u
 #endif
@@ -31,6 +32,7 @@ typedef struct {
     size_t max_memory; /* Zero selects configured XH_ELF_LINK_MAX_MEMORY; includes all requested heap bytes. */
     const char *script_path; /* Optional bounded MEMORY/SECTIONS script. */
     unsigned output_format; /* 0: ELF; 1: flat binary in Flash LMA order. */
+    const XhLinkTarget *generic_target; /* Used only by the explicit model entry. */
 } XhElfLinkOptions;
 /* stdout is rejected because it cannot preserve old output.
  * Limits above are aggregate; reader additionally limits each object to 256
@@ -54,6 +56,13 @@ typedef struct {
  * core's requested heap bytes, including input, metadata, script and output;
  * it excludes allocator overhead, stack, filesystem internals and process RSS.
  * Counts describe fully scanned inputs; output_bytes is zero on failure. */
+/* Explicit descriptor mode: exact ELF32LE machine/flags and RELA, no Thumb
+ * bias or native relocation pairing. All defined FUNC values obey func_align;
+ * entry additionally obeys entry_align. rule_path must be resolved by caller
+ * when mappings exist. Native entry points ignore generic_target. */
+int xh_elf_link_model_report(const char *const *inputs,unsigned n,
+                    const XhElfLinkOptions *options,char *err,size_t errcap,
+                    XhElfLinkReport *report);
 int xh_elf_link_report(XhElfTarget target,const char *const *inputs,unsigned n,
                     const XhElfLinkOptions *options,char *err,size_t errcap,
                     XhElfLinkReport *report);

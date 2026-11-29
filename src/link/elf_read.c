@@ -87,7 +87,7 @@ int xh_elf_rela(const XhElfView *v,unsigned tab,uint32_t i,XhElfRela *r) {
     r->addend=a<=INT32_MAX?(int32_t)a:(int32_t)((int64_t)a-INT64_C(4294967296));
     return 0;
 }
-int xh_elf_open_target(const unsigned char *data,size_t len,XhElfTarget target,XhElfView *out) {
+static int open_common(const unsigned char *data,size_t len,int target,const XhElfModel *model,XhElfView *out) {
     XhElfView v;
     XhElfSection s, t, names;
     unsigned i;
@@ -96,12 +96,14 @@ int xh_elf_open_target(const unsigned char *data,size_t len,XhElfTarget target,X
     if(!out) return XH_ELF_ERR_ARGUMENT;
     out->data=0; out->len=0; out->shoff=0; out->flags=0;
     out->shnum=0; out->shstrndx=0;out->machine=0;
-    if(target!=XH_ELF_TARGET_ARM && target!=XH_ELF_TARGET_RISCV32)return XH_ELF_ERR_UNSUPPORTED;
+    if(model) {
+        if(!model->machine || model->relocation_format!=XH_ELF_SHT_RELA)return XH_ELF_ERR_UNSUPPORTED;
+    } else if(target!=XH_ELF_TARGET_ARM && target!=XH_ELF_TARGET_RISCV32)return XH_ELF_ERR_UNSUPPORTED;
     if(!data) return XH_ELF_ERR_ARGUMENT;
     if(len<52) return XH_ELF_ERR_BOUNDS;
     if(data[0]!=127 || data[1]!='E' || data[2]!='L' || data[3]!='F' ||
        data[4]!=1 || data[5]!=1 || data[6]!=1 || rd16(data+16)!=1 ||
-       rd16(data+18)!=(target==XH_ELF_TARGET_ARM?40u:243u) || rd32(data+20)!=1 || rd16(data+40)!=52 ||
+       rd16(data+18)!=(model?model->machine:(target==XH_ELF_TARGET_ARM?40u:243u)) || rd32(data+20)!=1 || rd16(data+40)!=52 ||
        rd16(data+46)!=40) return XH_ELF_ERR_FORMAT;
     /* Relocatable input has no loadable program headers or entry address. */
     if(rd32(data+24) || rd32(data+28) || rd16(data+42) || rd16(data+44))
@@ -109,7 +111,8 @@ int xh_elf_open_target(const unsigned char *data,size_t len,XhElfTarget target,X
     v.data=data; v.len=len; v.shoff=rd32(data+32); v.flags=rd32(data+36);
     v.shnum=rd16(data+48); v.shstrndx=rd16(data+50);
     v.machine=rd16(data+18);
-    if(target==XH_ELF_TARGET_ARM?(v.flags & ~0x200u)!=0x05000000u:v.flags!=0u)return XH_ELF_ERR_UNSUPPORTED;
+    if(model?v.flags!=model->flags:
+       (target==XH_ELF_TARGET_ARM?(v.flags & ~0x200u)!=0x05000000u:v.flags!=0u))return XH_ELF_ERR_UNSUPPORTED;
     if(!v.shnum || v.shnum>XH_ELF_MAX_SECTIONS ||
        v.shstrndx==0xffffu) return XH_ELF_ERR_UNSUPPORTED;
     if(v.shstrndx>=v.shnum) return XH_ELF_ERR_INDEX;
@@ -130,7 +133,7 @@ int xh_elf_open_target(const unsigned char *data,size_t len,XhElfTarget target,X
         if(s.align>XH_ELF_MAX_ALIGN || (s.align && (s.align&(s.align-1))))
             return XH_ELF_ERR_FORMAT;
         if(s.type==17 || (s.flags&(0x200u|0x400u)) || s.type==18 ||
-           (s.type==4 && target==XH_ELF_TARGET_ARM) || (s.type==9 && target==XH_ELF_TARGET_RISCV32) || s.type==11) return XH_ELF_ERR_UNSUPPORTED;
+           (s.type==4 && !model && target==XH_ELF_TARGET_ARM) || (s.type==9 && (model || target==XH_ELF_TARGET_RISCV32)) || s.type==11) return XH_ELF_ERR_UNSUPPORTED;
         if(s.type==XH_ELF_SHT_STRTAB && (!s.size || data[s.offset] ||
            data[(size_t)s.offset+s.size-1])) return XH_ELF_ERR_FORMAT;
     }
@@ -147,7 +150,7 @@ int xh_elf_open_target(const unsigned char *data,size_t len,XhElfTarget target,X
         /* This bounded subset supports only ARM exception-index link ordering.
          * Check association after every input section span has been validated. */
         if(s.type==XH_ELF_SHT_ARM_EXIDX || (s.flags&XH_ELF_SHF_LINK_ORDER)) {
-            if(target!=XH_ELF_TARGET_ARM || s.type!=XH_ELF_SHT_ARM_EXIDX ||
+            if(model || target!=XH_ELF_TARGET_ARM || s.type!=XH_ELF_SHT_ARM_EXIDX ||
                s.flags!=(XH_ELF_SHF_ALLOC|XH_ELF_SHF_LINK_ORDER))return XH_ELF_ERR_UNSUPPORTED;
             if(s.align<4u || s.size%8u || (s.entsize && s.entsize!=8u) || s.info)return XH_ELF_ERR_FORMAT;
             if(!s.link || s.link>=v.shnum || s.link==i)return XH_ELF_ERR_INDEX;
@@ -191,11 +194,22 @@ int xh_elf_open_target(const unsigned char *data,size_t len,XhElfTarget target,X
             if(rc) return rc;
             if(r.symbol>=t.size/16u) return XH_ELF_ERR_INDEX;
             section_raw(&v,s.info,&dest);
-            if(r.offset>dest.size || (r.offset==dest.size && !(target==XH_ELF_TARGET_RISCV32 && (r.type==0u || r.type==51u))))return XH_ELF_ERR_BOUNDS;
+            if(r.offset>dest.size || (r.offset==dest.size && !(!model && target==XH_ELF_TARGET_RISCV32 && (r.type==0u || r.type==51u))))return XH_ELF_ERR_BOUNDS;
         }
     }
     *out=v;
     return 0;
+}
+int xh_elf_open_target(const unsigned char *data,size_t len,XhElfTarget target,XhElfView *out) {
+    return open_common(data,len,(int)target,0,out);
+}
+int xh_elf_open_model(const unsigned char *data,size_t len,const XhElfModel *model,XhElfView *out) {
+    /* A null model is an argument error, never an implicit builtin target. */
+    if(!model) {
+        if(out) { XhElfView empty={0}; *out=empty; }
+        return XH_ELF_ERR_ARGUMENT;
+    }
+    return open_common(data,len,-1,model,out);
 }
 int xh_elf_open(const unsigned char *data,size_t len,XhElfView *out) {
     return xh_elf_open_target(data,len,XH_ELF_TARGET_ARM,out);
