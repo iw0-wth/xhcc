@@ -37,6 +37,8 @@ attempt-8 在相同 2 MiB arena／8 MiB linear、同一真实 TU 与配置下已
 
 attempt-9 的 ARM Thumb-2 主汇编文本改为借用已有输出缓冲，同预算真实 emit 已完成：used 2081144→2081144，净增 0，high=2083344 不增。未新增 heap 或静态容量，也不改变 Thumb-1 路径。随后 assemble 在 used=2096936 时申请 1536 字节失败（剩余 216），仍无 ELF 对象。后续优化继续针对汇编阶段状态和前端持久存储，不能由 emit 净零推出整个后端零分配。
 
+attempt-12（当前提交 f39518d）使用同一 MCU-only profile、8 MiB arena／32 MiB linear／2 MiB ASM／1 MiB code 开发配置重新验证：140 个对象全部实际成功编译，最大 TU `py/compile.c` arena peak 为 6042216 字节；148 输入链接和 ELF/BIN、Reset→main、六阶段 REPL 均通过。这个峰值仍是 arena 分项，不是 5～6 MiB 总任务 RAM 证明；当前 map 的 `.bss` 静态分项和外部运行时开销仍需单独测量。
+
 attempt-10 以同一源码和 MCU profile 使用独立 4 MiB arena／16 MiB linear 开发配置，编译 exit 0，首次产出真实对象。arena peak=2154808 字节，比 2 MiB 多 57656；对象已核验为 ELF32 小端 ARM EABI5 ET_REL，非空代码、六个核心函数定义和标准重定位均存在。这给出了下一轮预算回落的量化基线，但不是运行正确或完整固件验证，16 MiB linear 也不是实际 MCU 总 RAM 峰值。默认 1 MiB arena／4 MiB linear 模块继续保留。
 
 后续名称借用的真实反事实测试固定相同预处理器、flags 和其余对象，仅将私有符号表 TU 的借用接口恢复为复制：`obj.c` arena peak 从 2154808 降为 2125752 字节，独立减少 29056 字节（约 1.35%），两对象逐字节 SHA 相同。PP/parse 完成 used 一致，sema 少 14496、IR 再少 14560 字节。该 API 仅用于已审计的 AST 持久名字；通用符号接口仍复制临时字符串。减少后仍超过 2 MiB 28600 字节，更未达到默认 1 MiB arena 目标。
