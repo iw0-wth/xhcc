@@ -51,7 +51,9 @@ attempt-15 已把编译模块配置降到 6 MiB arena／12 MiB linear，保留 A
 
 当前版本 IR 数组私有计量与固定模块对照的对象及所有 arena 阶段相同：146 个生成函数（52 个随后删除为 unused inline，最终 94 个）共占 code-array arena 1479680 字节，其中移址遗留 519680 字节、最终未用容量 367480 字节；有效指令累计 592520 字节。最大单函数连续 builder 容量 40960 字节，builder 与精确副本共存请求 69680 字节。随后显式逐函数 builder 已实现：只有 C IRgen 的 new/finish 作用域使用有界 heap 连续数组，完成后按实际指令数复制到 arena 并立即 free，普通 ir_func_new、反序列化与旧 bridge 保持 arena 语义。真实 compile.c 四组对象逐字节相同，最终 arena 峰值从 5346696 降至 4459536，实减 887160 字节。builder 旧新 malloc 共存峰 61440 字节、单缓冲最大 40960 字节；finish 时 heap 与新 arena 副本共存请求 69680 字节。IR 期间采样 arena+builder 请求最高 4113288 字节，低于后阶段 arena 峰；这是有边界的请求计量，仍未计 allocator 内部开销、其他规则 heap 与运行时，也不是总任务净峰值证明。attempt-16 已全新编译 140/140，全部对象与 attempt-15 相同，最大 arena 亦为 4459536 字节；新批次 ELF 相同，Reset→main 与六阶段 REPL 重新执行通过。此为明确 MMIO 仿真模型的行为回归，不代表真机或完整运行时 RAM 已达标。
 
-attempt-14 的 140 个已验证对象中，最大机器码 `.text` 为 compile.o 的 81190 字节，整个对象文件为 139160 字节；ARM 标准对象 writer 将 assembler 返回的 code_len 完整复制为 `.text`。这支持下一轮尝试 code buffer 256 KiB 的独立配置，但不证明默认 32 KiB 足够。ASM 最终长度及 producer 中间峰尚无完整遥测，不能从 ELF 文件大小推断 1 MiB/512 KiB ASM 配置一定可用。
+attempt-17 已在 5 MiB arena／10 MiB linear／ASM 2 MiB／code 256 KiB 的隔离配置下全新编译 140/140，无预算回退，全部对象与 attempt-16 相同；最大 arena 本批日志为 4459552 字节。首轮固件链接成功，ELF 与前批相同；新批次 Reset→main 及六阶段 REPL 通过，data/BSS 均由 CPU 正确初始化，输入指纹不变。此配置仍不代表总任务 5～6 MiB，项目链接器继续使用独立 32 MiB 配置。
+
+attempt-14 的 140 个已验证对象中，最大机器码 `.text` 为 compile.o 的 81190 字节，整个对象文件为 139160 字节；ARM 标准对象 writer 将 assembler 返回的 code_len 完整复制为 `.text`。这支持下一轮尝试 code buffer 256 KiB 的独立配置，但不证明默认 32 KiB 足够。随后私有 emitter 遥测已覆盖同 profile 的全部 140 TU：对象逐字节与 attempt-16 相同，arena 阶段相同；主 ASM buffer 最大中间长度与最终长度均为 628946 字节，位于 compile.c，加 NUL 需要 628947 字节。1 MiB 容量有 419629 字节余量，512 KiB 缺 104659 字节，后者明确不足；1 MiB 仍须独立配置的整批验证。实际 code 返回最大 81190 字节与 `.text` 相同。O0 本批未触发动态文本 pass 的临时追加，temp peak 为 0，不能推广到其他优化参数。
 
 函数级编译、持久 IR 外存和分阶段 arena 分区是后续方案；必须先证明跨函数符号、类型、优化及诊断引用的生命周期，不能直接按函数清空共享池。以上计量仅是 arena，规则解析堆、文件缓冲、临时登记节点和运行时开销另计。
 
