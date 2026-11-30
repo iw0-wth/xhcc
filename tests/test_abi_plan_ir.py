@@ -14,6 +14,10 @@ ArkccConfig g_config;
 void diag_tool(int s,const char*w,const char*m,const char*a,const char*b,const char*c,const char*d,const char*e,const char*f){fprintf(stderr,"%s: %s\n",w,m);}
 int ark_strlen(const char*s){return(int)strlen(s);}int ark_streq(const char*a,const char*b){return a&&b&&!strcmp(a,b);}
 const char*diag_num(char*b,int n){sprintf(b,"%d",n);return b;}
+void ark_log(const char*fmt,...){(void)fmt;}
+void ark_abort(const char*msg){fprintf(stderr,"fatal: %s\n",msg);exit(90);}
+/* Only legacy arena functions are built here; this arena is never reset. */
+int mem_pool_generation(void){return 0;}
 static unsigned char arena[1024*1024];static unsigned used;
 void*mem_pool_alloc(int n){void*p; n=(n+7)&~7;if(n<0||used+(unsigned)n>sizeof(arena))exit(90);p=arena+used;used+=(unsigned)n;memset(p,0,n);return p;}
 void*mem_realloc(void*p,int old,int n){void*q=mem_pool_alloc(n);if(p)memcpy(q,p,old<n?old:n);return q;}

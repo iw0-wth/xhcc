@@ -49,7 +49,7 @@ ARM 文本后处理首项静态优化已测量：顺序执行且不嵌套的 R1�
 
 attempt-15 已把编译模块配置降到 6 MiB arena／12 MiB linear，保留 ASM 2 MiB／code 1 MiB。140/140 fresh 编译无 OOM，最大 arena 5346696 字节；对象、ELF 和 BIN 与 attempt-14 相同，新 Reset 和六阶段 REPL 通过。项目链接器仍单独使用 32 MiB linear／4 MiB 请求 heap 配置，因此不构成系统总任务 RAM 达到 5～6 MiB 的证明。
 
-当前版本 IR 数组私有计量与固定模块对照的对象及所有 arena 阶段相同：146 个生成函数（52 个随后删除为 unused inline，最终 94 个）共占 code-array arena 1479680 字节，其中移址遗留 519680 字节、最终未用容量 367480 字节；有效指令累计 592520 字节。最大单函数连续 builder 容量 40960 字节，builder 与精确副本共存请求 69680 字节。仅容量账本的 887160 字节差值不是已实现收益；需要实测 builder、堆开销与时相峰值。
+当前版本 IR 数组私有计量与固定模块对照的对象及所有 arena 阶段相同：146 个生成函数（52 个随后删除为 unused inline，最终 94 个）共占 code-array arena 1479680 字节，其中移址遗留 519680 字节、最终未用容量 367480 字节；有效指令累计 592520 字节。最大单函数连续 builder 容量 40960 字节，builder 与精确副本共存请求 69680 字节。随后显式逐函数 builder 已实现：只有 C IRgen 的 new/finish 作用域使用有界 heap 连续数组，完成后按实际指令数复制到 arena 并立即 free，普通 ir_func_new、反序列化与旧 bridge 保持 arena 语义。真实 compile.c 四组对象逐字节相同，最终 arena 峰值从 5346696 降至 4459536，实减 887160 字节。builder 旧新 malloc 共存峰 61440 字节、单缓冲最大 40960 字节；finish 时 heap 与新 arena 副本共存请求 69680 字节。IR 期间采样 arena+builder 请求最高 4113288 字节，低于后阶段 arena 峰；这是有边界的请求计量，仍未计 allocator 内部开销、其他规则 heap 与运行时，也不是总任务净峰值证明。attempt-16 已全新编译 140/140，全部对象与 attempt-15 相同，最大 arena 亦为 4459536 字节；新批次 ELF 相同，Reset→main 与六阶段 REPL 重新执行通过。此为明确 MMIO 仿真模型的行为回归，不代表真机或完整运行时 RAM 已达标。
 
 attempt-14 的 140 个已验证对象中，最大机器码 `.text` 为 compile.o 的 81190 字节，整个对象文件为 139160 字节；ARM 标准对象 writer 将 assembler 返回的 code_len 完整复制为 `.text`。这支持下一轮尝试 code buffer 256 KiB 的独立配置，但不证明默认 32 KiB 足够。ASM 最终长度及 producer 中间峰尚无完整遥测，不能从 ELF 文件大小推断 1 MiB/512 KiB ASM 配置一定可用。
 

@@ -65,6 +65,10 @@ void diag_tool(int s,const char*w,const char*m,const char*a,const char*b,const c
 int ark_strlen(const char*s){return(int)strlen(s);}int ark_streq(const char*a,const char*b){return a&&b&&!strcmp(a,b);}
 const char*diag_num(char*b,int n){sprintf(b,"%d",n);return b;}
 void ark_log(const char*fmt,...){(void)fmt;}
+void ark_abort(const char*msg){fprintf(stderr,"fatal: %s\n",msg);exit(90);}
+/* This fixture creates legacy arena functions and never resets the arena.
+ * Backend-only used=mark rewinds retain all existing IR payloads. */
+int mem_pool_generation(void){return 0;}
 static unsigned char arena[8*1024*1024];static unsigned used;
 void*mem_pool_alloc(int n){void*p;n=(n+7)&~7;if(n<0||used+(unsigned)n>sizeof(arena))exit(90);p=arena+used;used+=n;memset(p,0,n);return p;}
 void mem_pool_free(void*p,int size){(void)p;(void)size;}

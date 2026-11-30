@@ -1783,7 +1783,7 @@ static IrProgram *irgen_program_impl(AstNode *prog, IrProgram *out) {
                     continue;
                 }
             }
-            fn = ir_func_new(d->u.func.name);
+            fn = ir_func_builder_new(d->u.func.name);
             fn->ret_type = d->u.func.ret_type;
             fn->param_count = d->u.func.param_count;
             fn->is_static = d->u.func.is_static;
@@ -1805,13 +1805,14 @@ static IrProgram *irgen_program_impl(AstNode *prog, IrProgram *out) {
             fn->smc_num          = d->u.func.smc_num;
             fn->global_reg       = d->u.func.global_reg;
 #endif
+            ir_func_builder_finish(fn);
             ir_program_add(out, fn);
             continue;
         }
         if (d->kind == AST_FUNC_DECL) {
             /* A declaration that only carries alias_target still needs an IrFunc so the backend can emit the alias. */
             if (d->u.func.alias_target) {
-                IrFunc *fn = ir_func_new(d->u.func.name);
+                IrFunc *fn = ir_func_builder_new(d->u.func.name);
                 fn->ret_type = d->u.func.ret_type;
                 fn->param_count = d->u.func.param_count;
                 fn->is_static = d->u.func.is_static;
@@ -1831,6 +1832,7 @@ static IrProgram *irgen_program_impl(AstNode *prog, IrProgram *out) {
                 fn->smc_num          = d->u.func.smc_num;
                 fn->global_reg       = d->u.func.global_reg;
 #endif
+                ir_func_builder_finish(fn);
                 ir_program_add(out, fn);
             }
             continue;
@@ -1850,7 +1852,7 @@ static IrProgram *irgen_program_impl(AstNode *prog, IrProgram *out) {
                 }
             }
             g.prog = out;
-            g.fn = ir_func_new(d->u.func.name);
+            g.fn = ir_func_builder_new(d->u.func.name);
             g.fn->ret_type = d->u.func.ret_type;
             g.fn->param_count = d->u.func.param_count;
             /* A _Complex *parameter* travels as one address word (the callee
@@ -1996,6 +1998,7 @@ static IrProgram *irgen_program_impl(AstNode *prog, IrProgram *out) {
             }
             g.fn->local_size = (g.max_size + 7) & ~7;
             sym_leave_scope();
+            ir_func_builder_finish(g.fn);
             ir_program_add(out, g.fn);
         }
     }

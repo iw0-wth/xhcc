@@ -3,6 +3,11 @@
  */
 #include "ir.h"
 #include "memory.h"
+#ifdef XHCC
+#include "platform.h"
+#include <stdlib.h>
+#include <string.h>
+#endif
 /* Note: <stdio.h> intentionally NOT included - no stdio functions used in
  * ir.c, and we want to avoid pulling in semihosting on STM32. */
 
@@ -12,11 +17,11 @@
  * IrInst.line by ir.c. 0 means "unknown". */
 int g_ir_cur_line = 0;
 
-IrFunc *ir_func_new(const char *name) {
+static IrFunc *ir_func_new_common(const char *name, int arena_code) {
     IrFunc *f = (IrFunc *)mem_pool_alloc(sizeof(IrFunc));
     f->name = mem_strdup(name);
-    f->code_capacity = IR_INIT_CAP;
-    f->code = (IrInst *)mem_pool_alloc(sizeof(IrInst) * f->code_capacity);
+    f->code_capacity = arena_code ? IR_INIT_CAP : 0;
+    f->code = arena_code ? (IrInst *)mem_pool_alloc(sizeof(IrInst) * f->code_capacity) : 0;
     f->code_count = 0;
     f->local_size = 0;
     f->label_count = 0;
@@ -51,9 +56,128 @@ IrFunc *ir_func_new(const char *name) {
     return f;
 }
 
+IrFunc *ir_func_new(const char *name) {
+    return ir_func_new_common(name, 1);
+}
+
+#ifdef XHCC
+#ifndef ARK_IR_BUILDER_MAX_BYTES
+#define ARK_IR_BUILDER_MAX_BYTES (1024 * 1024)
+#endif
+#if ARK_IR_BUILDER_MAX_BYTES < 1 || ARK_IR_BUILDER_MAX_BYTES > (1024 * 1024)
+#error ARK_IR_BUILDER_MAX_BYTES must be between 1 and 1048576
+#endif
+
+/* No persistent ownership flag: deserializers and the legacy bridge keep their
+ * original IrFunc layout and arena allocation contract. Only this scope owns
+ * heap code. IRgen is sequential, just like its existing global state. */
+static struct {
+    IrFunc *f;
+    IrInst *heap;
+    int capacity, generation, registered;
+} g_ir_builder;
+
+static void ir_builder_cleanup(void) {
+    free(g_ir_builder.heap);
+    g_ir_builder.heap = 0;
+    g_ir_builder.f = 0;
+    g_ir_builder.capacity = 0;
+}
+
+static void ir_builder_fail(const char *reason) {
+    ark_log("[memory] IR function builder %s: capacity_slots=%d limit=%d bytes\n",
+            reason, g_ir_builder.capacity, ARK_IR_BUILDER_MAX_BYTES);
+    ir_builder_cleanup();
+    ark_abort("IR function builder exhausted");
+    /* Fatal platform implementations must terminate; never continue with a
+     * function whose temporary code has just been released. */
+    exit(1);
+}
+
+static void ir_builder_check_generation(void) {
+    if (g_ir_builder.f && g_ir_builder.generation != mem_pool_generation())
+        ir_builder_fail("arena generation changed during construction");
+}
+
+static void ir_builder_grow(IrFunc *f) {
+    int nc = g_ir_builder.capacity ? g_ir_builder.capacity * 2 : IR_INIT_CAP;
+    size_t old_bytes = (size_t)g_ir_builder.capacity * sizeof(IrInst);
+    size_t new_bytes;
+    IrInst *next;
+    /* Include both owned allocations during growth, not just the new request.
+     * The 1 MiB ceiling also bounds int/size_t multiplication on our targets. */
+    if ((size_t)nc > (size_t)ARK_IR_BUILDER_MAX_BYTES / sizeof(IrInst))
+        ir_builder_fail("byte limit exceeded");
+    new_bytes = (size_t)nc * sizeof(IrInst);
+    if (old_bytes > (size_t)ARK_IR_BUILDER_MAX_BYTES - new_bytes)
+        ir_builder_fail("growth coexistence byte limit exceeded");
+    next = (IrInst *)malloc(new_bytes);
+    if (!next) ir_builder_fail("allocation failed");
+    if (f->code_count) memcpy(next, g_ir_builder.heap,
+                               (size_t)f->code_count * sizeof(IrInst));
+    free(g_ir_builder.heap);
+    g_ir_builder.heap = next;
+    g_ir_builder.capacity = nc;
+    f->code = next;
+    f->code_capacity = nc;
+}
+#endif
+
+IrFunc *ir_func_builder_new(const char *name) {
+#ifdef XHCC
+    IrFunc *f;
+    ir_builder_check_generation();
+    if (g_ir_builder.f) ir_builder_fail("another function is active");
+    if (!g_ir_builder.registered) {
+        if (atexit(ir_builder_cleanup))
+            ir_builder_fail("exit cleanup registration failed");
+        g_ir_builder.registered = 1;
+    }
+    f = ir_func_new_common(name, 0);
+    g_ir_builder.f = f;
+    g_ir_builder.generation = mem_pool_generation();
+    ir_builder_grow(f);
+    return f;
+#else
+    return ir_func_new(name);
+#endif
+}
+
+void ir_func_builder_finish(IrFunc *f) {
+#ifdef XHCC
+    IrInst *exact = 0;
+    size_t bytes;
+    ir_builder_check_generation();
+    if (!f || f != g_ir_builder.f)
+        ir_builder_fail("finish does not match active function");
+    if (f->code_count < 0 || f->code_count > g_ir_builder.capacity ||
+        (size_t)f->code_count > (size_t)ARK_IR_BUILDER_MAX_BYTES / sizeof(IrInst))
+        ir_builder_fail("invalid instruction count");
+    bytes = (size_t)f->code_count * sizeof(IrInst);
+    /* Keep the heap registered while arena allocation can fail fatally, so
+     * exit cleanup still releases it. Empty asm/alias functions need no array. */
+    if (bytes) {
+        exact = (IrInst *)mem_pool_alloc((int)bytes);
+        memcpy(exact, g_ir_builder.heap, bytes);
+    }
+    f->code = exact;
+    f->code_capacity = f->code_count;
+    ir_builder_cleanup();
+#else
+    (void)f;
+#endif
+}
+
 void ir_emit(IrFunc *f, IrOp op, long long val, const char *name, int aux) {
+#ifdef XHCC
+    /* Check before dereferencing f: a reset may have poisoned its arena. */
+    ir_builder_check_generation();
+    if (f == g_ir_builder.f) {
+        if (f->code_count >= f->code_capacity) ir_builder_grow(f);
+    } else
+#endif
     if (f->code_count >= f->code_capacity) {
-        int nc = f->code_capacity * 2;
+        int nc = f->code_capacity ? f->code_capacity * 2 : IR_INIT_CAP;
         f->code = (IrInst *)mem_realloc(f->code,
             f->code_capacity * (int)sizeof(IrInst),
             nc * (int)sizeof(IrInst));

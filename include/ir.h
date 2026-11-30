@@ -261,6 +261,14 @@ typedef struct IrProgram {
 } IrProgram;
 
 IrFunc    *ir_func_new(const char *name);
+/* C IRgen's explicit, single-function construction scope. XHCC builds use a
+ * bounded temporary heap array, then finish copies exactly code_count slots to
+ * the arena. IrFunc and instruction payloads remain arena-owned. No nesting or
+ * arena reset is allowed before finish. Empty functions finish as NULL/0/0.
+ * After finish ordinary ir_emit may append using the legacy arena allocator.
+ * Non-XHCC builds retain legacy arena construction through these helpers. */
+IrFunc    *ir_func_builder_new(const char *name);
+void       ir_func_builder_finish(IrFunc *f);
 void       ir_emit(IrFunc *f, IrOp op, long long val, const char *name, int aux);
 
 /* 1 (default): a variadic function gets the C backend's 8 x 8-byte argument
