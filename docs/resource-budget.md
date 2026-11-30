@@ -55,6 +55,8 @@ attempt-17 已在 5 MiB arena／10 MiB linear／ASM 2 MiB／code 256 KiB 的隔�
 
 attempt-14 的 140 个已验证对象中，最大机器码 `.text` 为 compile.o 的 81190 字节，整个对象文件为 139160 字节；ARM 标准对象 writer 将 assembler 返回的 code_len 完整复制为 `.text`。这支持下一轮尝试 code buffer 256 KiB 的独立配置，但不证明默认 32 KiB 足够。随后私有 emitter 遥测已覆盖同 profile 的全部 140 TU：对象逐字节与 attempt-16 相同，arena 阶段相同；主 ASM buffer 最大中间长度与最终长度均为 628946 字节，位于 compile.c，加 NUL 需要 628947 字节。1 MiB 容量有 419629 字节余量，512 KiB 缺 104659 字节，后者明确不足；1 MiB 仍须独立配置的整批验证。实际 code 返回最大 81190 字节与 `.text` 相同。O0 本批未触发动态文本 pass 的临时追加，temp peak 为 0，不能推广到其他优化参数。
 
+attempt-18 的隔离编译配置进一步降至 5 MiB arena／8 MiB linear／ASM 1 MiB／code 256 KiB。fresh 140/140 无 OOM 或 buffer 超限，全部对象与 attempt-17 相同，最大 arena 4459552 字节；同次构建 map 静态数据最高结束地址为 7537612。首轮固件链接成功且 ELF 与前批相同；新批次 Reset→main 与六阶段 REPL 重新执行通过，data/BSS CPU 写覆盖、LMA/VMA 和输入指纹检查正确；BIN 与全部 140 对象也与前批相同，独立 PT_LOAD 投影一致，差分及输入/资源/模块摘要已封存，未回退预算。此分项不代表包含运行时的总任务 RAM 已到 5～6 MiB。
+
 函数级编译、持久 IR 外存和分阶段 arena 分区是后续方案；必须先证明跨函数符号、类型、优化及诊断引用的生命周期，不能直接按函数清空共享池。以上计量仅是 arena，规则解析堆、文件缓冲、临时登记节点和运行时开销另计。
 
 比较资源外置前后时，应保持相同编译器、优化参数、构建 profile 和输入功能，分别保存 JSON，再比较主模块 `file_bytes`、声明线性内存、静态数据结束地址以及各包资源大小。单纯主模块变小不能证明总 RAM 下降。
