@@ -1,8 +1,22 @@
 """Run installed commands in a single preopened simulated NuttX SD root."""
 from pathlib import Path
-import argparse,os,subprocess,sys,hashlib
+import argparse,os,subprocess,sys,hashlib,json
 ROOT=Path(__file__).resolve().parents[1]
-p=argparse.ArgumentParser();p.add_argument('--sd',type=Path,default=ROOT.parent/'sd/xhcc');a=p.parse_args();sd=a.sd.resolve()
+sys.path.insert(0,str(ROOT/'tools'))
+from wasm_audit import audit,BUDGET_MAX_MIB
+p=argparse.ArgumentParser();p.add_argument('--sd',type=Path,default=ROOT.parent/'sd/xhcc');p.add_argument('--budget',choices=BUDGET_MAX_MIB,default='general');a=p.parse_args();sd=a.sd.resolve()
+# Expected policy comes from the invocation, never from the module or manifest.
+maximum=BUDGET_MAX_MIB[a.budget]
+manifest=json.loads((sd/'installation.json').read_text()) if (sd/'installation.json').is_file() else {}
+policy=manifest.get('budget')
+if policy is not None:
+ assert policy['preset']==a.budget and policy['max_mib']==maximum,'deployment budget policy differs from requested policy'
+for app in ['xhcc','xhccm','xhccn','xhlinker']:
+ path=sd/(app+'.wasm');report=audit(path,max_mib=maximum)
+ if policy is not None:
+  entry=policy['applications'][path.name];actual_hash=hashlib.sha256(path.read_bytes()).hexdigest()
+  assert entry['sha256']==manifest['files'][path.name]['sha256']==actual_hash,'deployed application hash differs from manifest'
+  assert entry['maximum_bytes']==report['memories'][0]['maximum_bytes'],'deployed application memory differs from manifest'
 runtime=os.environ.get('WASMTIME',r'C:\Program Files\Wasmtime\bin\wasmtime.exe')
 def run(app,*args,success=True):
  result=subprocess.run([runtime,'run','--dir=.', '--env','XHCC_PACKAGE_ROOT=packages',str(sd/(app+'.wasm')),*args],cwd=sd,capture_output=True,text=True,timeout=60)

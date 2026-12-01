@@ -17,7 +17,7 @@
 | `xhlinker.wasm` | 独立标准 ARM Thumb/RV32 ELF32 链接器，不含 C 前端、IR 生成、代码生成后端或 make |
 | `xhccn.wasm` | 编译期移除链接功能的多目标编译器，拒绝链接请求 |
 
-编译器应用共享前端、IR 与目标引擎源码。四个命令并列部署在唯一的 `packages/` 树旁，不采用逐后端子 Wasm。默认每个应用的 **Wasm 线性内存上限为 4 MiB**，不代表完整 MCU RAM 已证明满足 4 MiB。
+编译器应用共享前端、IR 与目标引擎源码。四个命令并列部署在唯一的 `packages/` 树旁，不采用逐后端子 Wasm。默认 general 档每个应用的 **Wasm 线性内存初始/上限为 32 MiB**，面向一般宿主工程；compact 保留原 4 MiB 小型配置，large 为显式 64 MiB。编译 arena、缓冲和 make/link 上限及不同 C 工程的估算见[应用预算档位](docs/general-project-budgets.md)。这些不是实际用量或包含宿主运行时的总任务 RAM。
 
 ## 构建与快速使用
 

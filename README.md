@@ -17,7 +17,7 @@ XH Compiler Collection (`xhcc`) currently runs as WASI Preview1 commands with ex
 | `xhlinker.wasm` | Independent standard ARM Thumb/RV32 ELF32 linker, without the C frontend, IR generation, code-generation backends or make |
 | `xhccn.wasm` | Multi-target compiler with linking compiled out; rejects link requests |
 
-The compiler applications share the frontend, IR and target-engine sources. All four are sibling commands deployed beside one `packages/` tree, with no per-backend child Wasm. Each default build has a **4 MiB Wasm linear-memory cap**, not a proven 4 MiB total MCU RAM footprint.
+The compiler applications share the frontend, IR and target-engine sources. All four are sibling commands deployed beside one `packages/` tree, with no per-backend child Wasm. The default general build declares **32 MiB initial/maximum Wasm linear memory** for ordinary host projects; compact preserves the original 4 MiB small configuration and large is an explicit 64 MiB option. See [application budget profiles](docs/general-project-budgets.md) for compiler buffers, make/link limits and C-project estimates. These ceilings are not actual use or total task RAM including the host runtime.
 
 ## Build and quick start
 

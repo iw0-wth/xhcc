@@ -12,8 +12,12 @@ import json
 import os
 import re
 import tempfile
+import importlib.util
 
 ROOT=Path(__file__).resolve().parents[1]
+_audit_spec=importlib.util.spec_from_file_location('xhcc_deploy_wasm_audit',ROOT/'tools/wasm_audit.py')
+_wasm_audit=importlib.util.module_from_spec(_audit_spec);_audit_spec.loader.exec_module(_wasm_audit)
+BUDGET_MAX_MIB=_wasm_audit.BUDGET_MAX_MIB
 EXAMPLES={
  'first.c':'int first(void){return 17;}\n',
  'second.c':'int second(void){return 25;}\n',
@@ -57,7 +61,7 @@ def read_previous(root):
    result[key]=value
   return result
  data=json.loads(path.read_text(encoding='utf-8'),object_pairs_hook=unique)
- if not isinstance(data,dict) or set(data)!={'layout','files'} or data['layout']!='xhcc.sd.v1' or not isinstance(data['files'],dict):raise ValueError('invalid installation manifest schema')
+ if not isinstance(data,dict) or not {'layout','files'}<=set(data) or set(data)-{'layout','files','budget'} or data['layout']!='xhcc.sd.v1' or not isinstance(data['files'],dict):raise ValueError('invalid installation manifest schema')
  previous=data['files'];folded=set()
  for name,entry in previous.items():
   destination(root,name)
@@ -66,12 +70,19 @@ def read_previous(root):
   if not isinstance(entry,dict) or set(entry)!={'bytes','sha256'} or type(entry['bytes']) is not int or entry['bytes']<0 or not isinstance(entry['sha256'],str) or not re.fullmatch('[0-9a-f]{64}',entry['sha256']):raise ValueError('invalid installation file metadata')
  return previous
 
-def source_files(root):
- files={}
+def source_files(root,build_dir=None,budget='general'):
+ files={};applications={}
+ maximum=BUDGET_MAX_MIB[budget]
+ directory=Path(build_dir) if build_dir is not None else root/'build/wasm'
+ if not directory.is_absolute():directory=root/directory
  for app in ['xhcc','xhccm','xhccn','xhlinker']:
-  path=root/'build/wasm'/f'{app}.wasm'
+  path=directory/f'{app}.wasm'
+  # tools/build.py --all also emits app-named subdirectories.
+  if not path.is_file() and (directory/app/path.name).is_file():path=directory/app/path.name
   if not path.is_file():raise ValueError(f'build {app} first: {path}')
+  report=_wasm_audit.audit(path,max_mib=maximum)
   files[path.name]=path.read_bytes()
+  applications[path.name]={'maximum_bytes':report['memories'][0]['maximum_bytes'],'sha256':digest(files[path.name])}
  for package in sorted((root/'packages').iterdir()):
   if not package.is_dir() or not (package/'package.ini').is_file():continue
   reject_links(package)
@@ -80,7 +91,7 @@ def source_files(root):
    if not path.is_file() or path.suffix.lower() in ('.wasm','.pyc') or '__pycache__' in path.parts:continue
    files['packages/'+path.relative_to(root/'packages').as_posix()]=path.read_bytes()
  for name,text in EXAMPLES.items():files['examples/make-demo/'+name]=text.encode('utf-8')
- return files
+ return files,{'preset':budget,'max_mib':maximum,'source':'deployment-cli-policy','applications':applications}
 
 def atomic_write(path,data):
  reject_links(path);path.parent.mkdir(parents=True,exist_ok=True);reject_links(path.parent)
@@ -94,10 +105,11 @@ def atomic_write(path,data):
    # temp is the exact regular file created by this invocation, in the checked parent.
    reject_links(temp);temp.unlink(missing_ok=True)
 
-def deploy(sd,source_root=ROOT):
+def deploy(sd,source_root=ROOT,budget='general',build_dir=None):
+ if budget not in BUDGET_MAX_MIB:raise ValueError(f'unknown memory budget: {budget}')
  root=Path(os.path.abspath(sd));reject_links(root)
  if root.exists() and not root.is_dir():raise ValueError('SD root is not a directory')
- files=source_files(Path(source_root));previous=read_previous(root)
+ files,policy=source_files(Path(source_root).resolve(),build_dir,budget);previous=read_previous(root)
  folded=set()
  # Validate every new and stale target before the first mutation.
  for name in files:
@@ -120,12 +132,16 @@ def deploy(sd,source_root=ROOT):
   data=path.read_bytes();entry=previous[name]
   if len(data)==entry['bytes'] and digest(data)==entry['sha256']:path.unlink()
   else:preserved.append(name)
- atomic_write(root/'installation.json',(json.dumps({'layout':'xhcc.sd.v1','files':manifest},indent=2)+'\n').encode('utf-8'))
+ atomic_write(root/'installation.json',(json.dumps({'layout':'xhcc.sd.v1','files':manifest,'budget':policy},indent=2)+'\n').encode('utf-8'))
  return {'installed':len(manifest),'removed':stale,'preserved_modified':preserved}
 
 def main():
- parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--sd',type=Path,default=ROOT.parent/'sd/xhcc');args=parser.parse_args()
- try:result=deploy(args.sd)
+ parser=argparse.ArgumentParser(description=__doc__)
+ parser.add_argument('--sd',type=Path,default=ROOT.parent/'sd/xhcc')
+ parser.add_argument('--budget',choices=BUDGET_MAX_MIB,default='general',help='trusted maximum memory policy; does not require an exact module size')
+ parser.add_argument('--build-dir',type=Path,help='Wasm directory (flat or app subdirectories); default: build/wasm')
+ args=parser.parse_args()
+ try:result=deploy(args.sd,budget=args.budget,build_dir=args.build_dir)
  except (ValueError,OSError,json.JSONDecodeError) as error:parser.exit(1,f'deploy_sd: {error}\n')
  print(f"Installed {result['installed']} managed files into {args.sd}; removed {len(result['removed'])} stale files; preserved {len(result['preserved_modified'])} modified stale files")
 if __name__=='__main__':main()

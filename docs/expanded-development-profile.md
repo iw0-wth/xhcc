@@ -1,19 +1,14 @@
 # Isolated expanded development budgets
 
-The supported production defaults remain a 1 MiB compiler arena and a 4 MiB
-Wasm linear-memory ceiling. Temporary development budgets are allowed to expose
-the next correctness issue on large translation units; they are not a claim that
-the production memory target has been met for those inputs.
+Normal production builds now use the general budget (16 MiB arena, 32 MiB initial/maximum linear memory, 2 MiB ASM and 1 MiB code). The original 1 MiB arena / 4 MiB linear settings remain available through `--budget compact`; `--budget large` is an explicit higher-capacity option. See [project budget estimates](general-project-budgets.md). Custom development budgets remain isolated; none of these configured ceilings is a measured total task-RAM guarantee.
 
 ```
-python tools/build.py --profile expanded --arena-kib 2048 --memory-mib 8 --app xhccn
-python tools/build.py --profile expanded --arena-kib 2048 --memory-mib 8 --app xhccn --print-artifacts
+python tools/build.py --budget compact --profile expanded --arena-kib 2048 --memory-mib 8 --app xhccn
+python tools/build.py --budget compact --profile expanded --arena-kib 2048 --memory-mib 8 --app xhccn --print-artifacts
 ```
 
 `--arena-kib` is a compile-time ARK_POOL_SIZE override. `--asm-kib` overrides
-ARK_ASM_BUF_SIZE (default 128 KiB). `--code-kib` overrides ARK_CODE_BUF_SIZE
-(default 32 KiB); default values omit override flags so the
-production compilation cache keys remain unchanged. `--memory-mib` controls
+ARK_ASM_BUF_SIZE from the selected budget. `--code-kib` overrides ARK_CODE_BUF_SIZE; compact uses 128/32 KiB ASM/code, general 2/1 MiB, and large 4/2 MiB. All effective budgets are explicit compile flags and participate in cache identity. `--memory-mib` controls
 both the Wasm initial and maximum memory. Any nondefault budget automatically
 selects the isolated expanded profile, even without `--profile expanded`.
 Explicit expanded mode is also isolated when budgets equal production defaults.

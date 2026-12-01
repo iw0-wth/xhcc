@@ -2,6 +2,9 @@
 from pathlib import Path
 import argparse, json
 
+# Trusted caller-selected ceilings, never inferred from a module's declarations.
+BUDGET_MAX_MIB = {'general': 32, 'compact': 4, 'large': 64}
+
 def uleb(b, p):
     n=shift=0
     while True:
@@ -43,5 +46,17 @@ def audit(path, max_mib=4):
     forbidden={'simd128','relaxed-simd','atomics','memory64','exception-handling','multimemory','tail-call'}
     if any(f.startswith('+') and f[1:] in forbidden for f in features):raise ValueError('unsupported feature')
     return {'file_bytes':len(b),'memories':memories,'imports':imports,'target_features':features,'note':'Import compatibility and runtime overhead require WAMR/NuttX configuration validation; feature metadata is not an instruction-by-instruction proof.'}
-if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('module',nargs='?',default=str(Path(__file__).resolve().parents[1]/'build/wasm/xhcc.wasm'));a=p.parse_args();print(json.dumps(audit(a.module),indent=2))
+def main(argv=None):
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('module',nargs='?',default=str(Path(__file__).resolve().parents[1]/'build/wasm/xhcc.wasm'))
+    p.add_argument('--budget',choices=BUDGET_MAX_MIB,default='general',help='trusted memory ceiling preset (default: general, 32 MiB)')
+    p.add_argument('--max-mib',type=int,help='explicit memory ceiling overriding --budget')
+    a=p.parse_args(argv)
+    maximum=BUDGET_MAX_MIB[a.budget] if a.max_mib is None else a.max_mib
+    if maximum<=0:p.error('--max-mib must be positive')
+    try:result=audit(a.module,max_mib=maximum)
+    except (ValueError,OSError) as error:p.exit(1,f'wasm_audit: {error}\n')
+    result['budget']={'preset':a.budget,'max_mib':maximum,'source':'explicit' if a.max_mib is not None else 'preset'}
+    print(json.dumps(result,indent=2))
+
+if __name__=='__main__':main()

@@ -1,6 +1,6 @@
 """WASI/package/capacity regressions; stdlib only."""
 from pathlib import Path
-import importlib.util, shutil, subprocess, tempfile, unittest, sys, hashlib, struct
+import importlib.util, os, shutil, subprocess, tempfile, unittest, sys, hashlib, struct
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
 from wasm_audit import audit
@@ -14,7 +14,10 @@ class PlatformTests(unittest.TestCase):
         r=subprocess.run(cmd,cwd=ROOT,capture_output=True,text=True,timeout=30)
         self.assertEqual(r.returncode==0,ok,r.stdout+r.stderr);return r
     def test_memory_and_wasi_contract(self):
-        result=audit(ROOT/'build/wasm/xhcc.wasm');self.assertEqual(result['memories'][0]['maximum_bytes'],4194304)
+        result=audit(ROOT/'build/wasm/xhcc.wasm',max_mib=32)
+        memory=result['memories'][0]
+        self.assertEqual(memory['initial_pages']*65536,32*1024*1024)
+        self.assertEqual(memory['maximum_bytes'],32*1024*1024)
     def test_nested_includes_and_dependency_escaping(self):
         d=self.dir/'space dir';d.mkdir();(d/'nested').mkdir();(d/'nested/b.h').write_text('#define VALUE 19\n');(d/'a.h').write_text('#include "nested/b.h"\n');(d/'main.c').write_text('#include "a.h"\nint answer(void){return VALUE;}\n')
         source=(d/'main.c').relative_to(ROOT).as_posix();dep=self.rel+'/result.d';out=self.rel+'/result.o'
@@ -63,10 +66,24 @@ class PlatformTests(unittest.TestCase):
             kind,offset,size=struct.unpack_from('<I8xII',replaced,section_offset+i*entry_size+4)
             if kind!=8:self.assertLessEqual(offset+size,len(replaced))
     def test_arena_exhaustion_and_io_failure(self):
+        # Capacity failure belongs to the explicit compact build; the other
+        # platform checks exercise the general production application.
+        compact=Path(os.environ.get('XH_COMPACT_APP') or 'build/wasm/dev/compact/all/xhcc/xhcc.wasm')
+        if not compact.is_absolute():compact=ROOT/compact
+        if not compact.is_file():
+            self.fail(f'compact application missing: {compact}; build it explicitly with '
+                      'python tools/build.py --budget compact --target all --app xhcc '
+                      '(or set XH_COMPACT_APP to that compact artifact)')
+        memory=audit(compact,max_mib=4)['memories'][0]
+        self.assertEqual(memory['initial_pages']*65536,4*1024*1024)
+        self.assertEqual(memory['maximum_bytes'],4*1024*1024)
         source=self.dir/'arena.c';source.write_text('int f(void){int x=0;\n'+('x=x+1;\n'*3000)+'return x;}\n')
         before=set(self.dir.glob('*.xhcc-tmp-*'))
         root_before=set(ROOT.glob('.xhcc-spool.xhcc-tmp-*'))
-        r=self.run_cc('-c',self.rel+'/arena.c','-o',self.rel+'/arena.o',ok=False)
+        command=[RUNTIME,'run','--dir='+str(ROOT)+'::.','--env','XHCC_TMPDIR='+self.rel,
+                 str(compact),'arm-none-eabi-gcc','-O0','-c',self.rel+'/arena.c','-o',self.rel+'/arena.o']
+        r=subprocess.run(command,cwd=ROOT,capture_output=True,text=True,timeout=30)
+        self.assertNotEqual(r.returncode,0,r.stdout+r.stderr)
         self.assertEqual(set(self.dir.glob('*.xhcc-tmp-*')),before)
         self.assertEqual(set(ROOT.glob('.xhcc-spool.xhcc-tmp-*')),root_before)
         self.assertIn('memory pool exhausted',r.stderr)

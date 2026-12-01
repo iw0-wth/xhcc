@@ -12,11 +12,11 @@ from resource_report import wasm_memory
 SD=Path(os.environ.get('XHCC_TEST_SD',ROOT.parent/'sd/xhcc')).resolve()
 RUNTIME=os.environ.get('WASMTIME',r'C:\Program Files\Wasmtime\bin\wasmtime.exe')
 class ResourceBudget(unittest.TestCase):
- def test_all_four_apps_have_explicit_four_mib_memory_ceiling(self):
+ def test_all_four_apps_have_explicit_general_memory_ceiling(self):
   for app in ['xhcc','xhccm','xhccn','xhlinker']:
    with self.subTest(app=app):
     report=wasm_memory(ROOT/f'build/wasm/{app}.wasm');self.assertEqual(len(report['memories']),1,report)
-    memory=report['memories'][0];self.assertEqual(memory['maximum_bytes'],4*1024*1024);self.assertLessEqual(memory['initial_bytes'],memory['maximum_bytes']);self.assertFalse(memory['shared']);self.assertFalse(memory['memory64'])
+    memory=report['memories'][0];self.assertEqual(memory['maximum_bytes'],32*1024*1024);self.assertLessEqual(memory['initial_bytes'],memory['maximum_bytes']);self.assertFalse(memory['shared']);self.assertFalse(memory['memory64'])
  def test_link_maps_prove_compiler_make_separation(self):
   compiler=(ROOT/'build/wasm/dev/all/xhcc.map').read_text(encoding='utf-8')
   make=(ROOT/'build/wasm/dev/all/xhccm/xhcc.map').read_text(encoding='utf-8')
@@ -65,7 +65,7 @@ class ResourceBudget(unittest.TestCase):
    script=work/'memory.ld';script.write_text('ENTRY(entry)\nMEMORY { FLASH(rx) : ORIGIN = 0x08004000, LENGTH = 256K RAM(rw) : ORIGIN = 0x20002000, LENGTH = 64K }\nSECTIONS { .text : { *(.text*) *(.rodata*) } > FLASH .data : { *(.data*) } > RAM AT> FLASH .bss (NOLOAD) : { *(.bss*) *(COMMON) } > RAM }\n')
    measures={}
    for app in ['xhcc','xhlinker']:
-    output=work/(app+'.elf');args=(['arm-none-eabi-gcc'] if app=='xhcc' else [])+['-T',rel(script),*objects,'-o',rel(output),'--memory-report'];p=invoke(app,args);self.assertEqual(output.read_bytes()[:4],b'\x7fELF');reports=re.findall(r'link requested heap peak\s+(\d+)/(\d+)\s+B',p.stderr);self.assertEqual(len(reports),1,p.stderr);peak,limit=map(int,reports[0]);self.assertGreater(peak,0);self.assertLessEqual(peak,limit);self.assertEqual(limit,524288);counts=re.findall(r'objects=(\d+) sections=(\d+) symbols=(\d+) output=(\d+) B',p.stderr);self.assertEqual(len(counts),1,p.stderr);object_count,section_count,symbol_count,output_bytes=map(int,counts[0]);self.assertEqual(object_count,8);self.assertGreater(section_count,0);self.assertGreaterEqual(symbol_count,64);self.assertEqual(output_bytes,output.stat().st_size);measures[app]={'requested_peak_bytes':peak,'limit_bytes':limit}
+    output=work/(app+'.elf');args=(['arm-none-eabi-gcc'] if app=='xhcc' else [])+['-T',rel(script),*objects,'-o',rel(output),'--memory-report'];p=invoke(app,args);self.assertEqual(output.read_bytes()[:4],b'\x7fELF');reports=re.findall(r'link requested heap peak\s+(\d+)/(\d+)\s+B',p.stderr);self.assertEqual(len(reports),1,p.stderr);peak,limit=map(int,reports[0]);self.assertGreater(peak,0);self.assertLessEqual(peak,limit);self.assertEqual(limit,12*1024*1024);counts=re.findall(r'objects=(\d+) sections=(\d+) symbols=(\d+) output=(\d+) B',p.stderr);self.assertEqual(len(counts),1,p.stderr);object_count,section_count,symbol_count,output_bytes=map(int,counts[0]);self.assertEqual(object_count,8);self.assertGreater(section_count,0);self.assertGreaterEqual(symbol_count,64);self.assertEqual(output_bytes,output.stat().st_size);measures[app]={'requested_peak_bytes':peak,'limit_bytes':limit}
    preserved=work/'preserved.elf';preserved.write_bytes(b'preserve existing output');p=invoke('xhlinker',['-T',rel(script),*objects,'-o',rel(preserved),'--max-memory','1024','--memory-report'],ok=False);self.assertEqual(preserved.read_bytes(),b'preserve existing output');self.assertRegex(p.stderr.lower(),r'memory|budget');reports=re.findall(r'link requested heap peak\s+(\d+)/(\d+)\s+B',p.stderr);self.assertEqual(len(reports),1,p.stderr);failed_peak,failed_limit=map(int,reports[0]);self.assertEqual(failed_limit,1024);self.assertLessEqual(failed_peak,failed_limit)
   print('MEASURED linker requested allocation bytes only (excludes allocator overhead, parsed rule heaps, runtime/JIT, WASI and total RSS): '+str(measures))
  def test_representative_runtime_arena_peak_below_one_mib(self):

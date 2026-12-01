@@ -25,7 +25,7 @@
 
 ## RAM
 
-默认4MiB线性内存含静态区、1MiB arena、C栈和libc堆。启用ARM活跃性分析时工作区按需申请，结束释放。外部规则按需加载一个缓存，外部运行库/头文件不打入主模块。
+默认 general 使用 32 MiB 初始/最大线性内存、16 MiB arena；compact 保留 4 MiB/1 MiB 小型配置，large 为显式 64 MiB 档。详见[工程预算](general-project-budgets.md)。线性内存含静态区、arena、C 栈和 libc 堆。启用ARM活跃性分析时工作区按需申请，结束释放。外部规则按需加载一个缓存，外部运行库/头文件不打入主模块。
 
 完整任务还含运行时装载的字节码、WAMR元数据、宿主栈和文件系统等，需要目标NuttX/WAMR配置实测。Wasm文件大小和线性内存上限分别报告；桌面WasmtimeRSS不能替代MCU测量。
 

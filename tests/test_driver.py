@@ -85,7 +85,7 @@ class DriverTests(unittest.TestCase):
         output = self.path('linked.elf')
         linked = self.run_xhcc('arm-none-eabi-gcc', *objects, '-o', output, '--memory-report',
                       '--entry', '_start', '--text-address=0x08004000', '--data-address', '0x20001000')
-        self.assertRegex(linked.stderr, r'link requested heap peak [1-9][0-9]*/524288 B')
+        self.assertRegex(linked.stderr, r'link requested heap peak [1-9][0-9]*/12582912 B')
         self.assertIn('excludes allocator overhead, runtime, stack', linked.stderr)
         self.assertIn('objects=2', linked.stderr)
         image = (self.dir / 'linked.elf').read_bytes()
