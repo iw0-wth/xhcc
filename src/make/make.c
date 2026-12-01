@@ -8,6 +8,7 @@
 #include <string.h>
 #include <ctype.h>
 #include <errno.h>
+#include <stdint.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <dirent.h>
@@ -19,18 +20,20 @@
 #ifndef XH_MAKE_MEMORY
 #define XH_MAKE_MEMORY (64u * 1024u)
 #endif
-#define TEXT 2048
-#define WORDS 128
+#define TEXT_LIMIT 262144u
+#define PATH_LIMIT 2048u
+#define WORD_LIMIT 8192
+#define PATTERN_LIMIT 128
 #define DEPTH 32
 
-typedef struct Mem { struct Mem *next; } Mem;
+typedef struct Mem { struct Mem *next; size_t size, serial; int temporary; } Mem;
 typedef struct Var { struct Var *next; char *name,*value; int simple,command,is_default,local,overridden; } Var;
 typedef struct Recipe { struct Recipe *next; char *text; } Recipe;
 typedef struct Binding {struct Binding *next;char *name,*value;int op,forced;} Binding;
 typedef struct Rule { struct Rule *next; char *target,*deps,*normal_raw; Recipe *recipes,*last; Binding *bindings,*last_binding;} Rule;
 typedef struct Node { struct Node *next; char *name; int state,failed,changed; } Node;
 typedef struct Make {
-    Mem *mem; size_t used; Var *vars; Rule *rules,*last,*current;
+    Mem *mem; size_t used, serial; Var *vars; Rule *rules,*last,*current;
     Node *nodes; char *first,*phony,*precious; int error,dry,force,silent,keep,recipe_conflict,multi_rule,delete_on_error,command_failed;
 } Make;
 typedef struct Auto { const char *target,*first,*all,*stem,*newer,*order,*plus; } Auto;
@@ -40,33 +43,94 @@ static int fail(Make *m,const char *what,const char *detail) {
 }
 static void *alloc(Make *m,size_t n) {
     Mem *p;
-    if(n > XH_MAKE_MEMORY || m->used + n + sizeof(Mem) > XH_MAKE_MEMORY) {
+    if(n > XH_MAKE_MEMORY || n + sizeof(Mem) > XH_MAKE_MEMORY - m->used) {
         fail(m,"make memory budget exceeded",0); return 0;
     }
     p=(Mem *)calloc(1,sizeof(Mem)+n);
     if(!p) { fail(m,"out of memory",0); return 0; }
-    p->next=m->mem;m->mem=p;m->used+=sizeof(Mem)+n;return p+1;
+    p->size=n;p->serial=++m->serial;p->next=m->mem;m->mem=p;m->used+=sizeof(Mem)+n;return p+1;
 }
 static void release(Make *m,void *ptr,size_t n) {
     Mem **p=&m->mem,*entry;if(!ptr)return;
     entry=((Mem *)ptr)-1;while(*p&&*p!=entry)p=&(*p)->next;
-    if(*p){*p=entry->next;m->used-=sizeof(Mem)+n;free(entry);}
+    if(*p){*p=entry->next;m->used-=sizeof(Mem)+entry->size;free(entry);}(void)n;
 }
 static char *copy(Make *m,const char *s) {
-    size_t n=strlen(s)+1; char *p=(char *)alloc(m,n); if(p)memcpy(p,s,n);return p;
+    size_t n=strlen(s)+1; char *p;
+    if(n>TEXT_LIMIT+1){fail(m,"expanded text limit (262144 bytes)",0);return 0;}
+    p=(char *)alloc(m,n); if(p)memcpy(p,s,n);return p;
 }
 static char *trim(char *s) {
     char *e;while(isspace((unsigned char)*s))s++;e=s+strlen(s);
     while(e>s&&isspace((unsigned char)e[-1]))*--e=0;return s;
 }
-static int put(Make *m,char *out,size_t *n,const char *s) {
-    size_t len=strlen(s);if(*n+len>=TEXT)return fail(m,"expanded text exceeds limit",0);
-    memcpy(out+*n,s,len+1);*n+=len;return 0;
+/* Temporary values are tracked by the same budget as the persistent graph.
+ * A scope frees its own temporaries only; persistent variables survive it. */
+static void *temporary(Make *m,size_t n) {
+    void *p=alloc(m,n);if(p)(((Mem *)p)-1)->temporary=1;return p;
+}
+static void scope_end(Make *m,size_t mark,const void *keep) {
+    Mem **link=&m->mem,*p;
+    while((p=*link)!=0) {
+        if(p->temporary&&p->serial>mark&&(void *)(p+1)!=keep) {
+            *link=p->next;m->used-=sizeof(Mem)+p->size;free(p);
+        }else link=&p->next;
+    }
+}
+static int reserve(Make *m,char **text,size_t length) {
+    size_t cap,old=0;char *next;
+    if(m->error)return -1;
+    if(length>TEXT_LIMIT)return fail(m,"expanded text limit (262144 bytes)",0);
+    if(*text)old=(((Mem *)*text)-1)->size;
+    if(length+1<=old)return 0;
+    cap=old?old:64;
+    while(cap<length+1){if(cap>(TEXT_LIMIT+1)/2){cap=TEXT_LIMIT+1;break;}cap*=2;}
+    next=(char *)temporary(m,cap);if(!next)return -1;
+    if(*text){memcpy(next,*text,old);release(m,*text,old);}
+    *text=next;return 0;
+}
+static int put_value(Make *m,char **out,size_t *n,const char *s) {
+    size_t len=strlen(s),offset=0;int alias=*out&&(uintptr_t)s>=(uintptr_t)*out&&(uintptr_t)s<(uintptr_t)*out+(((Mem *)*out)-1)->size;
+    if(alias)offset=(size_t)(s-*out);
+    if(m->error)return -1;
+    if(len>TEXT_LIMIT-*n)return fail(m,"expanded text limit (262144 bytes)",0);
+    if(reserve(m,out,*n+len))return -1;
+    if(alias)s=*out+offset;memmove(*out+*n,s,len+1);*n+=len;return 0;
+}
+#define put(m,out,n,s) put_value((m),&(out),(n),(s))
+#define expand(m,s,a,out,d) expand_value((m),(s),(a),&(out),(d))
+static char *temp_copy(Make *m,const char *s) {
+    char *p=0;size_t n=0;if(put(m,p,&n,s))return 0;return p;
+}
+static int word_push(Make *m,char ***items,int count,char *word) {
+    size_t old=*items?(((Mem *)*items)-1)->size/sizeof(char *):0,cap;char **next;
+    if(count>=WORD_LIMIT)return fail(m,"word list limit (8192 words)",0);
+    if((size_t)count+2>old){cap=old?old*2:16;if(cap>WORD_LIMIT+1)cap=WORD_LIMIT+1;
+        next=(char **)temporary(m,cap*sizeof(char *));if(!next)return -1;
+        if(*items){memcpy(next,*items,old*sizeof(char *));release(m,*items,0);}*items=next;}
+    (*items)[count]=word;(*items)[count+1]=0;return 0;
 }
 static Var *variable(Make *m,const char *name) {
     Var *v;for(v=m->vars;v;v=v->next)if(!strcmp(v->name,name))return v;return 0;
 }
-static int expand(Make *m,const char *s,const Auto *a,char *out,int depth);
+static int expand_value(Make *m,const char *s,const Auto *a,char **outp,int depth);
+static int replacement_value(Make *m,char **outp,size_t *used,const char *to,const char *stem,size_t length);
+#define replacement(m,out,used,to,stem,length) replacement_value(m,&(out),used,to,stem,length)
+static int transform_value(Make *m,int kind,char *values[3],char **outp);
+#define transform(m,kind,values,out) transform_value(m,kind,values,&(out))
+static int wildcard_value(Make *m,char *patterns,char **outp);
+#define wildcard(m,patterns,out) wildcard_value(m,patterns,&(out))
+static int absolute_path_value(Make *m,const char *path,char **outp,char **scratchp);
+#define absolute_path(m,path,out,scratch) absolute_path_value(m,path,&(out),&(scratch))
+static int function_inner_value(Make *m,char *expr,const Auto *a,char **outp,int depth,char *values[3]);
+#define function_inner(m,expr,a,out,depth,values) function_inner_value(m,expr,a,&(out),depth,values)
+static int function_value(Make *m,char *expr,const Auto *a,char **outp,int depth);
+#define function(m,expr,a,out,depth) function_value(m,expr,a,&(out),depth)
+static int substitution_ref_value(Make *m,char *expr,const Auto *a,char **outp,int depth);
+#define substitution_ref(m,expr,a,out,depth) substitution_ref_value(m,expr,a,&(out),depth)
+static int expand_value(Make *m,const char *s,const Auto *a,char **outp,int depth);
+static int substitute_value(Make *m,const char *s,const char *stem,char **outp);
+#define substitute(m,s,stem,out) substitute_value(m,s,stem,&(out))
 /* Find separators only at the outer level of nested make references. */
 static char *separator(char *s,char wanted) {
     char close[16];int level=0;
@@ -83,32 +147,32 @@ static int matchword(const char *pat,const char *word,const char **stem,size_t *
     if(n<pre+post||strncmp(pat,word,pre)||strcmp(percent+1,word+n-post))return 0;
     *stem=word+pre;*length=n-pre-post;return 1;
 }
-static int replacement(Make *m,char *out,size_t *used,const char *to,const char *stem,size_t length) {
-    const char *p=strchr(to,'%');char piece[TEXT];
-    if(!p)return put(m,out,used,to);
-    memcpy(piece,to,(size_t)(p-to));piece[p-to]=0;
-    if(put(m,out,used,piece))return -1;
+static int replacement_impl(Make *m,char **outp,size_t *used,const char *to,const char *stem,size_t length) {
+    const char *p=strchr(to,'%');char *piece=temp_copy(m,"");
+    if(!p)return put(m,(*outp),used,to);
+    if(reserve(m,&piece,(size_t)(p-to)>length?(size_t)(p-to):length))return -1;memcpy(piece,to,(size_t)(p-to));piece[p-to]=0;
+    if(put(m,(*outp),used,piece))return -1;
     memcpy(piece,stem,length);piece[length]=0;
-    return put(m,out,used,piece)||put(m,out,used,p+1)?-1:0;
+    return put(m,(*outp),used,piece)||put(m,(*outp),used,p+1)?-1:0;
 }
-static int wordlist(Make *m,char *s,char **list) {
+static int wordlist(Make *m,char *s,char ***list) {
     int count=0;while(*s){while(isspace((unsigned char)*s))s++;if(!*s)break;
-        if(count==WORDS)return fail(m,"too many function words",0);list[count++]=s;
+        if(word_push(m,list,count,s))return -1;count++;
         while(*s&&!isspace((unsigned char)*s))s++;if(*s)*s++=0;}return count;
 }
 static int comparewords(const void *a,const void *b) {return strcmp(*(const char *const *)a,*(const char *const *)b);}
-static int transform(Make *m,int kind,char values[3][TEXT],char *out) {
-    char *items[WORDS],*patterns[WORDS];int count,np=0,i,j;size_t used=0;out[0]=0;
-    count=wordlist(m,values[kind==10?2:kind==9?0:1],items);if(count<0)return -1;
-    if(kind==7||kind==8){np=wordlist(m,values[0],patterns);if(np<0)return -1;}
+static int transform_impl(Make *m,int kind,char *values[3],char **outp) {
+    char **items=0,**patterns=0;int count,np=0,i,j;size_t used=0;(*outp)[0]=0;
+    count=wordlist(m,values[kind==10?2:kind==9?0:1],&items);if(count<0)return -1;
+    if(kind==7||kind==8){np=wordlist(m,values[0],&patterns);if(np<0)return -1;}
     if(kind==9)qsort(items,(size_t)count,sizeof(*items),comparewords);
     for(i=0;i<count;i++) {
         const char *stem="";size_t length=0;int match=0;
         if(kind==9&&i&&!strcmp(items[i],items[i-1]))continue;
         if(kind==7||kind==8){for(j=0;j<np;j++)if(matchword(patterns[j],items[i],&stem,&length)){match=1;break;}if((kind==7&&!match)||(kind==8&&match))continue;}
-        if(used&&put(m,out,&used," "))return -1;
-        if(kind==10&&matchword(values[0],items[i],&stem,&length)) {if(replacement(m,out,&used,values[1],stem,length))return -1;}
-        else if(put(m,out,&used,items[i]))return -1;
+        if(used&&put(m,(*outp),&used," "))return -1;
+        if(kind==10&&matchword(values[0],items[i],&stem,&length)) {if(replacement(m,(*outp),&used,values[1],stem,length))return -1;}
+        else if(put(m,(*outp),&used,items[i]))return -1;
     }return 0;
 }
 static int globmatch(const char *pat,const char *name) {
@@ -118,24 +182,23 @@ static int globmatch(const char *pat,const char *name) {
         else if(star){pat=star+1;name=++retry;}else return 0;}
     while(*pat=='*')pat++;return !*pat;
 }
-typedef struct Matches {char storage[TEXT];char *paths[WORDS];size_t used;int count;} Matches;
+typedef struct Matches {char *storage;char **paths;size_t used;int count;} Matches;
 static int addmatch(Make *m,Matches *matches,const char *path) {
     int i;size_t n=strlen(path)+1;
     for(i=0;i<matches->count;i++)if(!strcmp(matches->paths[i],path))return 0;
-    if(matches->count==WORDS)return fail(m,"too many wildcard paths",0);
-    if(matches->used+n>TEXT)return fail(m,"wildcard paths exceed text limit",0);
-    matches->paths[matches->count++]=matches->storage+matches->used;
-    memcpy(matches->storage+matches->used,path,n);matches->used+=n;return 0;
+    (void)n;{char *saved=temp_copy(m,path);if(!saved||word_push(m,&matches->paths,matches->count,saved))return -1;}
+    matches->count++;return m->error?-1:0;
 }
-static int wildcard(Make *m,char *patterns,char *out) {
-    Matches *matches=(Matches *)alloc(m,sizeof(*matches));char *list[WORDS];int count,i,rc=-1;size_t used=0;
-    if(!matches)return -1;out[0]=0;count=wordlist(m,patterns,list);if(count<0)goto done;
+static int wildcard_impl(Make *m,char *patterns,char **outp) {
+    Matches *matches=(Matches *)alloc(m,sizeof(*matches));char **list=0;int count,i,rc=-1;size_t used=0;
+    if(!matches)return -1;(*outp)[0]=0;count=wordlist(m,patterns,&list);if(count<0)goto done;
     for(i=0;i<count;i++) {
         char *pat=list[i],*slash=strrchr(pat,'/'),*base=slash?slash+1:pat;
-        char dir[TEXT],path[TEXT];DIR *d;struct dirent *entry;struct stat st;
+        char *dir=temp_copy(m,""),*path=temp_copy(m,"");DIR *d;struct dirent *entry;struct stat st;
         size_t prefix=slash?(size_t)(slash-pat+1):0;
+        if(!dir||!path)goto done;
         if(strpbrk(pat,"[]\\")){fail(m,"unsupported wildcard pattern",pat);goto done;}
-        if(slash){memcpy(dir,pat,prefix);dir[prefix]=0;if(strpbrk(dir,"*?")){fail(m,"wildcards in directory components unsupported",pat);goto done;}}
+        if(slash){if(reserve(m,&dir,prefix))goto done;memcpy(dir,pat,prefix);dir[prefix]=0;if(strpbrk(dir,"*?")){fail(m,"wildcards in directory components unsupported",pat);goto done;}}
         else strcpy(dir,".");
         if(!strpbrk(base,"*?")){if(!stat(pat,&st)&&addmatch(m,matches,pat))goto done;continue;}
         d=opendir(dir);if(!d){if(errno==ENOENT||errno==ENOTDIR)continue;fail(m,"cannot enumerate wildcard directory",dir);goto done;}
@@ -145,32 +208,34 @@ static int wildcard(Make *m,char *patterns,char *out) {
             if(entry->d_name[0]=='.'&&base[0]!='.')continue;
             if(!strcmp(entry->d_name,".")||!strcmp(entry->d_name,".."))continue;
             if(!globmatch(base,entry->d_name))continue;len=strlen(entry->d_name);
-            if(prefix+len>=TEXT){fail(m,"wildcard path exceeds text limit",0);break;}
-            memcpy(path,pat,prefix);memcpy(path+prefix,entry->d_name,len+1);
+            if(prefix+len>=TEXT_LIMIT){fail(m,"wildcard path exceeds text limit",0);break;}
+            if(reserve(m,&path,prefix+len))break;memcpy(path,pat,prefix);memcpy(path+prefix,entry->d_name,len+1);
             if(strpbrk(path," \t\r\n")){fail(m,"wildcard path with whitespace unsupported",path);break;}
             if(addmatch(m,matches,path))break;
         }
         closedir(d);if(m->error)goto done;
     }
     qsort(matches->paths,(size_t)matches->count,sizeof(char *),comparewords);
-    for(i=0;i<matches->count;i++){if(i&&put(m,out,&used," "))goto done;if(put(m,out,&used,matches->paths[i]))goto done;}
+    for(i=0;i<matches->count;i++){if(i&&put(m,(*outp),&used," "))goto done;if(put(m,(*outp),&used,matches->paths[i]))goto done;}
     rc=0;
 done:release(m,matches,sizeof(*matches));return rc;
 }
 /* Lexical absolute paths: no filesystem existence or host-only path API. */
-static int absolute_path(Make *m,const char *path,char *out,char *scratch) {
-    size_t used=0;char *p,*parts[WORDS];int count=0,i;out[0]=0;
-    if(path[0]=='/') {if(strlen(path)>=TEXT)return fail(m,"absolute path exceeds limit",0);strcpy(scratch,path);}
-    else {if(!getcwd(scratch,TEXT))return fail(m,"cannot read current directory",0);used=strlen(scratch);
+static int absolute_path_impl(Make *m,const char *path,char **outp,char **scratchp) {
+#define scratch (*scratchp)
+    size_t used=0;char *p,**parts=0;int count=0,i;(*outp)[0]=0;
+    if(path[0]=='/') {if(strlen(path)>=TEXT_LIMIT)return fail(m,"absolute path exceeds limit",0);if(reserve(m,&scratch,strlen(path)))return -1;strcpy(scratch,path);}
+    else {if(!(reserve(m,&scratch,PATH_LIMIT-1)?0:getcwd(scratch,PATH_LIMIT)))return fail(m,"cannot read current directory",0);used=strlen(scratch);
         if(put(m,scratch,&used,"/")||put(m,scratch,&used,path))return -1;}
     for(p=scratch;*p;p++)if(*p=='\\')*p='/';
     p=scratch;while(*p){char *start;while(*p=='/')p++;if(!*p)break;start=p;while(*p&&*p!='/')p++;if(*p)*p++=0;
         if(!strcmp(start,"."))continue;if(!strcmp(start,"..")){if(count)count--;continue;}
-        if(count==WORDS)return fail(m,"too many absolute path components",0);parts[count++]=start;}
-    used=0;if(put(m,out,&used,"/"))return -1;
-    for(i=0;i<count;i++){if(i&&put(m,out,&used,"/"))return -1;if(put(m,out,&used,parts[i]))return -1;}return 0;
+        if(count==WORD_LIMIT)return fail(m,"too many absolute path components",0);if(word_push(m,&parts,count,start))return -1;count++;}
+    used=0;if(put(m,(*outp),&used,"/"))return -1;
+    for(i=0;i<count;i++){if(i&&put(m,(*outp),&used,"/"))return -1;if(put(m,(*outp),&used,parts[i]))return -1;}return 0;
 }
-static int function_inner(Make *m,char *expr,const Auto *a,char *out,int depth,char values[3][TEXT]) {
+#undef scratch
+static int function_inner_impl(Make *m,char *expr,const Auto *a,char **outp,int depth,char *values[3]) {
     char *rest=expr,*raw[3],*p;int argc=1,i,kind;size_t used=0;
     while(*rest&&!isspace((unsigned char)*rest))rest++;
     if(!*rest)return 0;*rest++=0;while(isspace((unsigned char)*rest))rest++;
@@ -195,143 +260,145 @@ static int function_inner(Make *m,char *expr,const Auto *a,char *out,int depth,c
         while(argc<required) {p=separator(raw[argc-1],',');if(!p)return fail(m,"missing function argument",expr);*p=0;raw[argc++]=p+1;}
     }
     if(kind==23||kind==24) {
-        Var *v;out[0]=0;
+        Var *v;(*outp)[0]=0;
         if(expand(m,raw[0],a,values[0],depth+1))return -1;
         v=variable(m,trim(values[0]));
-        return put(m,out,&used,kind==23?(v?v->value:""):!v?"undefined":v->simple?"simple":"recursive")?-1:1;
+        return put(m,(*outp),&used,kind==23?(v?v->value:""):!v?"undefined":v->simple?"simple":"recursive")?-1:1;
     }
     if(kind==19) {
         char *other=separator(raw[1],',');if(other)*other++=0;
         if(expand(m,trim(raw[0]),a,values[0],depth+1))return -1;
-        out[0]=0;return expand(m,*trim(values[0])?raw[1]:other?other:"",a,out,depth+1)?-1:1;
+        (*outp)[0]=0;return expand(m,*trim(values[0])?raw[1]:other?other:"",a,(*outp),depth+1)?-1:1;
     }
     if(kind==20) {
-        char *items[WORDS],*name;Var local;int count,rc=1;
+        char **items=0,*name;Var local;int count,rc=1;
         if(expand(m,raw[0],a,values[0],depth+1)||expand(m,raw[1],a,values[1],depth+1))return -1;
         name=trim(values[0]);if(!*name||strpbrk(name," \t\r\n"))return fail(m,"foreach expects one variable name",name);
-        count=wordlist(m,values[1],items);if(count<0)return -1;
-        memset(&local,0,sizeof(local));local.name=name;local.simple=1;local.local=1;local.next=m->vars;m->vars=&local;out[0]=0;
+        count=wordlist(m,values[1],&items);if(count<0)return -1;
+        memset(&local,0,sizeof(local));local.name=name;local.simple=1;local.local=1;local.next=m->vars;m->vars=&local;(*outp)[0]=0;
         for(i=0;i<count;i++) {
             local.value=items[i];
-            if(expand(m,raw[2],a,values[2],depth+1)||(i&&put(m,out,&used," "))||put(m,out,&used,values[2])){rc=-1;break;}
+            if(expand(m,raw[2],a,values[2],depth+1)||(i&&put(m,(*outp),&used," "))||put(m,(*outp),&used,values[2])){rc=-1;break;}
         }
         m->vars=local.next;return rc;
     }
     for(i=0;i<argc;i++)if(expand(m,raw[i],a,values[i],depth+1))return -1;
-    out[0]=0;
-    if(kind==21)return put(m,out,&used,strstr(values[1],values[0])?values[0]:"")?-1:1;
+    (*outp)[0]=0;
+    if(kind==21)return put(m,(*outp),&used,strstr(values[1],values[0])?values[0]:"")?-1:1;
     if(kind==22) {
-        char *left[WORDS],*right[WORDS];int nl=wordlist(m,values[0],left),nr=wordlist(m,values[1],right),count;
+        char **left=0,**right=0;int nl=wordlist(m,values[0],&left),nr=wordlist(m,values[1],&right),count;
         if(nl<0||nr<0)return -1;count=nl>nr?nl:nr;
-        for(i=0;i<count;i++){if(i&&put(m,out,&used," "))return -1;if(i<nl&&put(m,out,&used,left[i]))return -1;if(i<nr&&put(m,out,&used,right[i]))return -1;}return 1;
+        for(i=0;i<count;i++){if(i&&put(m,(*outp),&used," "))return -1;if(i<nl&&put(m,(*outp),&used,left[i]))return -1;if(i<nr&&put(m,(*outp),&used,right[i]))return -1;}return 1;
     }
-    if(kind==25||kind==26){char *items[WORDS];int count=wordlist(m,values[0],items);if(count<0)return -1;
-        if(kind==25){if(count&&put(m,out,&used,items[count-1]))return -1;}
-        else for(i=0;i<count;i++){if(absolute_path(m,items[i],values[1],values[2]))return -1;if(i&&put(m,out,&used," "))return -1;if(put(m,out,&used,values[1]))return -1;}return 1;}
+    if(kind==25||kind==26){char **items=0;int count=wordlist(m,values[0],&items);if(count<0)return -1;
+        if(kind==25){if(count&&put(m,(*outp),&used,items[count-1]))return -1;}
+        else for(i=0;i<count;i++){if(absolute_path(m,items[i],values[1],values[2]))return -1;if(i&&put(m,(*outp),&used," "))return -1;if(put(m,(*outp),&used,values[1]))return -1;}return 1;}
     if(kind==27){puts(values[0]);return 1;}
-    if(kind==11)return wildcard(m,values[0],out)?-1:1;
+    if(kind==11)return wildcard(m,values[0],(*outp))?-1:1;
     if(kind==12){char *name=trim(values[0]);Var *v=variable(m,name);const char *origin=!v?"undefined":v->local?"automatic":v->overridden?"override":v->command?"command line":v->is_default?"default":"file";
         if(a&&*name&&!name[1]&&strchr("@<^*?|",*name))origin="automatic";
-        return put(m,out,&used,origin)?-1:1;}
+        return put(m,(*outp),&used,origin)?-1:1;}
     if(kind==13)return fail(m,"error",values[0]);
     if(kind==14){fprintf(stderr,"xhccm make: warning: %s\n",values[0]);return 1;}
     if(kind>=15) {
-        char *items[WORDS];int count=wordlist(m,values[kind==17?1:0],items);
+        char **items=0;int count=wordlist(m,values[kind==17?1:0],&items);
         if(count<0)return -1;
         if(kind==17){char *end,*index=trim(values[0]);unsigned long word;
             if(!isdigit((unsigned char)*index))return fail(m,"word index must be positive integer",index);
             errno=0;word=strtoul(index,&end,10);if(errno||*end||!word)return fail(m,"word index must be positive integer",index);
-            if(word<=(unsigned long)count&&put(m,out,&used,items[word-1]))return -1;
-        } else if(kind==18){char number[24];snprintf(number,sizeof(number),"%d",count);if(put(m,out,&used,number))return -1;}
+            if(word<=(unsigned long)count&&put(m,(*outp),&used,items[word-1]))return -1;
+        } else if(kind==18){char number[24];snprintf(number,sizeof(number),"%d",count);if(put(m,(*outp),&used,number))return -1;}
         else for(i=0;i<count;i++) {
             char *base=strrchr(items[i],'/'),*part;
             if(kind==15){if(base){base[1]=0;part=items[i];}else part="./";}
             else {char *dot=strrchr(items[i],'.');if(!dot||(base&&dot<base))continue;part=dot;}
-            if(used&&put(m,out,&used," "))return -1;if(put(m,out,&used,part))return -1;
+            if(used&&put(m,(*outp),&used," "))return -1;if(put(m,(*outp),&used,part))return -1;
         }return 1;
     }
-    if(kind>=7)return transform(m,kind,values,out)?-1:1;
+    if(kind>=7)return transform(m,kind,values,(*outp))?-1:1;
     if(kind==6) {
         size_t from=strlen(values[0]);p=values[2];
-        while(*p){char c[2]={*p,0};if(from&&!strncmp(p,values[0],from)){if(put(m,out,&used,values[1]))return -1;p+=from;}else{if(put(m,out,&used,c))return -1;p++;}}
-        if(!from&&put(m,out,&used,values[1]))return -1;
+        while(*p){char c[2]={*p,0};if(from&&!strncmp(p,values[0],from)){if(put(m,(*outp),&used,values[1]))return -1;p+=from;}else{if(put(m,(*outp),&used,c))return -1;p++;}}
+        if(!from&&put(m,(*outp),&used,values[1]))return -1;
     } else {
-        p=values[kind==2||kind==3?1:0];
+        p=values[kind==2||kind==3?1:0];i=0;
         while(*p) {
             char *word,*end,*base,*dot;while(isspace((unsigned char)*p))p++;if(!*p)break;
+            if(i++==WORD_LIMIT)return fail(m,"word list limit (8192 words)",0);
             word=p;while(*p&&!isspace((unsigned char)*p))p++;end=p;if(*p)*p++=0;
             if(kind==4){base=strrchr(word,'/');if(base)word=base+1;}
             if(kind==5){base=strrchr(word,'/');dot=strrchr(word,'.');if(dot&&(!base||dot>base))*dot=0;}
-            if(used&&put(m,out,&used," "))return -1;
-            if(kind==2&&put(m,out,&used,values[0]))return -1;
-            if(put(m,out,&used,word))return -1;
-            if(kind==3&&put(m,out,&used,values[0]))return -1;
+            if(used&&put(m,(*outp),&used," "))return -1;
+            if(kind==2&&put(m,(*outp),&used,values[0]))return -1;
+            if(put(m,(*outp),&used,word))return -1;
+            if(kind==3&&put(m,(*outp),&used,values[0]))return -1;
             (void)end;
         }
     }return 1;
 }
-static int function(Make *m,char *expr,const Auto *a,char *out,int depth) {
-    char (*values)[TEXT];int rc;
+static int function_impl(Make *m,char *expr,const Auto *a,char **outp,int depth) {
+    char **values;int rc;
     if(!strpbrk(expr," \t\r\n"))return 0;
-    values=(char (*)[TEXT])alloc(m,3*TEXT);if(!values)return -1;
-    rc=function_inner(m,expr,a,out,depth,values);release(m,values,3*TEXT);return rc;
+    values=(char **)temporary(m,3*sizeof(char *));if(!values)return -1;values[0]=temp_copy(m,"");values[1]=temp_copy(m,"");values[2]=temp_copy(m,"");if(m->error)return -1;
+    rc=function_inner(m,expr,a,(*outp),depth,values);release(m,values,3*sizeof(char *));return rc;
 }
-static int substitution_ref(Make *m,char *expr,const Auto *a,char *out,int depth) {
-    char *colon=separator(expr,':'),*equal;char (*values)[TEXT];Var *v;int rc=-1;
+static int substitution_ref_impl(Make *m,char *expr,const Auto *a,char **outp,int depth) {
+    char *colon=separator(expr,':'),*equal;char **values;Var *v;int rc=-1;
     if(!colon)return 0;*colon++=0;equal=separator(colon,'=');
     if(!equal)return fail(m,"substitution reference missing equals",0);*equal++=0;
-    values=(char (*)[TEXT])alloc(m,3*TEXT);if(!values)return -1;
+    values=(char **)temporary(m,3*sizeof(char *));if(!values)return -1;values[0]=temp_copy(m,"");values[1]=temp_copy(m,"");values[2]=temp_copy(m,"");if(m->error)return -1;
     if(expand(m,expr,a,values[2],depth+1))goto done;v=variable(m,values[2]);
     if(!v)values[2][0]=0;
-    else if(v->simple){if(strlen(v->value)>=TEXT){fail(m,"variable text exceeds limit",0);goto done;}strcpy(values[2],v->value);}
+    else if(v->simple){if(strlen(v->value)>TEXT_LIMIT){fail(m,"variable text exceeds limit",0);goto done;}if(reserve(m,&values[2],strlen(v->value)))goto done;strcpy(values[2],v->value);}
     else if(expand(m,v->value,a,values[2],depth+1))goto done;
     if(expand(m,colon,a,values[0],depth+1)||expand(m,equal,a,values[1],depth+1))goto done;
     if(!strchr(values[0],'%')) {
         size_t n=strlen(values[0]),r=strlen(values[1]);
-        if(n+1>=TEXT||r+1>=TEXT){fail(m,"substitution text exceeds limit",0);goto done;}
-        memmove(values[0]+1,values[0],n+1);values[0][0]='%';
+        if(n+1>TEXT_LIMIT||r+1>TEXT_LIMIT){fail(m,"substitution text exceeds limit",0);goto done;}
+        if(reserve(m,&values[0],n+1)||reserve(m,&values[1],r+1))goto done;memmove(values[0]+1,values[0],n+1);values[0][0]='%';
         memmove(values[1]+1,values[1],r+1);values[1][0]='%';
     }
-    rc=transform(m,10,values,out)?-1:1;
-done:release(m,values,3*TEXT);return rc;
+    rc=transform(m,10,values,(*outp))?-1:1;
+done:release(m,values,3*sizeof(char *));return rc;
 }
-static int expand(Make *m,const char *s,const Auto *a,char *out,int depth) {
-    size_t n=0;out[0]=0;
-    if(depth>8)return fail(m,"recursive variable expansion",s);
+static int expand_impl(Make *m,const char *s,const Auto *a,char **outp,int depth) {
+    size_t n=0,iteration=m->serial;(*outp)[0]=0;
+    if(depth>DEPTH)return fail(m,"recursive variable expansion",s);
     while(*s) {
+        scope_end(m,iteration,*outp);
         char one[2]={0,0}; const char *value="";
-        if(*s!='$') {one[0]=*s++;if(put(m,out,&n,one))return -1;continue;}
+        if(*s!='$') {one[0]=*s++;if(put(m,(*outp),&n,one))return -1;continue;}
         s++;
-        if(*s=='$'){one[0]='$';s++;if(put(m,out,&n,one))return -1;continue;}
+        if(*s=='$'){one[0]='$';s++;if(put(m,(*outp),&n,one))return -1;continue;}
         if(*s=='('||*s=='{') {
-            char name[TEXT],nested[TEXT],close[16];size_t k=0;int level=1,fr;Var *v;
-            close[0]=*s++=='('?')':'}';
+            char *name=temp_copy(m,""),*nested=temp_copy(m,""),close[16];size_t k=0;int level=1,fr;Var *v;
+            if(!name||!nested)return -1;close[0]=*s++=='('?')':'}';
             while(*s&&level) {
                 if(*s==close[level-1]){level--;if(!level){s++;break;}}
                 else if(*s=='$'&&(s[1]=='('||s[1]=='{')) {
                     if(level==16)return fail(m,"variable nesting limit",0);
-                    if(k+2>=sizeof(name))return fail(m,"variable expression too long",0);
-                    name[k++]=*s++;close[level++]=*s=='('?')':'}';
+                    if(k+2>=TEXT_LIMIT+1)return fail(m,"variable expression too long",0);
+                    if(reserve(m,&name,k+2))return -1;name[k++]=*s++;close[level++]=*s=='('?')':'}';
                 }
-                if(k+1>=sizeof(name))return fail(m,"variable expression too long",0);name[k++]=*s++;
+                if(k+1>=TEXT_LIMIT+1)return fail(m,"variable expression too long",0);if(reserve(m,&name,k+2))return -1;name[k++]=*s++;
             }
             if(level)return fail(m,"unterminated variable reference",0);name[k]=0;
-            if(a&&strlen(name)==1&&strchr("?|+",name[0])){if(put(m,out,&n,name[0]=='?'?a->newer:name[0]=='|'?a->order:a->plus))return -1;continue;}
+            if(a&&strlen(name)==1&&strchr("?|+",name[0])){if(put(m,(*outp),&n,name[0]=='?'?a->newer:name[0]=='|'?a->order:a->plus))return -1;continue;}
             if(a&&strlen(name)==2&&(name[0]=='@'||name[0]=='<')&&(name[1]=='D'||name[1]=='F')) {
                 const char *path=name[0]=='@'?a->target:a->first,*slash=strrchr(path,'/');
                 if(name[1]=='F')value=slash?slash+1:path;
                 else if(!slash)value=".";
-                else {size_t len=(size_t)(slash-path);if(!len)len=1;memcpy(nested,path,len);nested[len]=0;value=nested;}
-                if(put(m,out,&n,value))return -1;continue;
+                else {size_t len=(size_t)(slash-path);if(!len)len=1;if(reserve(m,&nested,len))return -1;memcpy(nested,path,len);nested[len]=0;value=nested;}
+                if(put(m,(*outp),&n,value))return -1;continue;
             }
             fr=function(m,name,a,nested,depth);if(fr<0)return -1;
-            if(fr){if(put(m,out,&n,nested))return -1;continue;}
+            if(fr){if(put(m,(*outp),&n,nested))return -1;continue;}
             fr=substitution_ref(m,name,a,nested,depth);if(fr<0)return -1;
-            if(fr){if(put(m,out,&n,nested))return -1;continue;}
+            if(fr){if(put(m,(*outp),&n,nested))return -1;continue;}
             if(strchr(name,':'))return fail(m,"unsupported variable expression",name);
             if(strchr(name,'$')){if(expand(m,name,a,nested,depth+1))return -1;v=variable(m,nested);}else v=variable(m,name);
             if(v) {if(v->simple)value=v->value;else {if(expand(m,v->value,a,nested,depth+1))return -1;value=nested;}}
-            if(put(m,out,&n,value))return -1;
+            if(put(m,(*outp),&n,value))return -1;
         } else {
             char name[2]={*s,0};Var *v;
             switch(*s) {
@@ -340,20 +407,22 @@ static int expand(Make *m,const char *s,const Auto *a,char *out,int depth) {
             case '?':value=a?a->newer:"";break;case '|':value=a?a->order:"";break;
             case '+':value=a?a->plus:"";break;
             case 0:return fail(m,"trailing dollar",0);
-            default:v=variable(m,name);if(v) {char nested[TEXT];if(expand(m,v->value,a,nested,depth+1))return -1;if(put(m,out,&n,nested))return -1;}s++;continue;
+            default:v=variable(m,name);if(v) {char *nested=temp_copy(m,"");if(expand(m,v->value,a,nested,depth+1))return -1;if(put(m,(*outp),&n,nested))return -1;}s++;continue;
             }
-            s++;if(put(m,out,&n,value))return -1;
+            s++;if(put(m,(*outp),&n,value))return -1;
         }
     }return 0;
 }
-static int setvar(Make *m,char *name,const char *value,int op,int command) {
+static int setvar_scoped(Make *m,char *name,const char *value,int op,int command);
+static int setvar(Make *m,char *name,const char *value,int op,int command) {size_t mark=m->serial;int rc=setvar_scoped(m,name,value,op,command);scope_end(m,mark,0);return rc;}
+static int setvar_scoped(Make *m,char *name,const char *value,int op,int command) {
     int forced=command==2;if(forced)command=0;
-    Var *v=variable(m,name);char text[TEXT];size_t n=0;
+    Var *v=variable(m,name);char *text=temp_copy(m,"");size_t n=0;
     if(!*name)return fail(m,"empty variable name",0);
     if(v&&(op=='?'||(!forced&&(v->overridden||(v->command&&!command)))))return 0;
     if(op==':'||(op=='+'&&v&&v->simple)) {if(expand(m,value,0,text,0))return -1;value=text;}
     {char *next,*old=v?v->value:0;
-     if(op=='+'&&v) {char joined[TEXT];joined[0]=0;if(put(m,joined,&n,v->value)||(*v->value&&put(m,joined,&n," "))||put(m,joined,&n,value))return -1;next=copy(m,joined);}
+     if(op=='+'&&v) {char *joined=temp_copy(m,"");if(!joined)return -1;joined[0]=0;if(put(m,joined,&n,v->value)||(*v->value&&put(m,joined,&n," "))||put(m,joined,&n,value))return -1;next=copy(m,joined);}
      else next=copy(m,value);
      if(!next)return -1;
      if(!v){v=(Var *)alloc(m,sizeof(*v));if(!v){release(m,next,strlen(next)+1);return -1;}
@@ -364,11 +433,11 @@ static int setvar(Make *m,char *name,const char *value,int op,int command) {
     v->command=command;v->is_default=0;v->overridden=forced;return v->value&&v->name?0:-1;
 }
 /* Split shell-like quoting only. No expansion, shell syntax, or subprocess. */
-static int words(Make *m,char *s,char **v,int commands) {
+static int words(Make *m,char *s,char ***v,int commands) {
     int n=0;char *p=s,*w=s;
     while(*p) {
         int quote=0;while(isspace((unsigned char)*p))p++;if(!*p)break;
-        if(n>=WORDS)return fail(m,"too many command/graph words",0);v[n++]=w;
+        if(word_push(m,v,n,w))return -1;n++;
         while(*p&&(quote||!isspace((unsigned char)*p))) {
             char c=*p++;
             if(c=='\\'&&*p) {*w++=*p++;continue;}
@@ -379,7 +448,7 @@ static int words(Make *m,char *s,char **v,int commands) {
         if(quote)return fail(m,"unterminated quote",0);
         while(isspace((unsigned char)*p))p++;*w++=0;
     }
-    v[n]=0;return n;
+    return n;
 }
 static int assignment(Make *m,char *s,int command) {
     char *eq=strchr(s,'='),*name,*val;int op='=';
@@ -391,20 +460,28 @@ static int assignment(Make *m,char *s,int command) {
     if(strchr(name,' ')||strchr(name,'\t'))return fail(m,"unsupported assignment",name);
     if(setvar(m,name,trim(val),op,command))return -1;return 1;
 }
-static int undefine(Make *m,char *name,int forced) {
-    char expanded[TEXT];Var **link=&m->vars,*v;
+static int undefine_scoped(Make *m,char *name,int forced);
+static int undefine(Make *m,char *name,int forced) {size_t mark=m->serial;int rc=undefine_scoped(m,name,forced);scope_end(m,mark,0);return rc;}
+static int undefine_scoped(Make *m,char *name,int forced) {
+    char *expanded=temp_copy(m,"");Var **link=&m->vars,*v;
     if(expand(m,trim(name),0,expanded,0))return -1;
     name=trim(expanded);if(!*name||strpbrk(name," \t\r\n"))return fail(m,"undefine expects one variable name",name);
     while(*link&&strcmp((*link)->name,name))link=&(*link)->next;v=*link;
     if(!v||(!forced&&(v->command||v->overridden)))return 0;
     *link=v->next;release(m,v->name,strlen(v->name)+1);release(m,v->value,strlen(v->value)+1);release(m,v,sizeof(*v));return 0;
 }
-static char *readline(char *s,int cap,FILE *f) {
-    char *r=fgets(s,cap,f);size_t n;if(!r)return r;n=strlen(s);
-    if(n>=2&&s[n-2]=='\r'&&s[n-1]=='\n'){s[n-2]='\n';s[n-1]=0;}return r;
+static int readline(Make *m,char **line,FILE *f,int *line_no) {
+    size_t n=0;int c,any=0;if(reserve(m,line,0))return 0;(*line)[0]=0;
+    while((c=fgetc(f))!=EOF){char one[2]={(char)c,0};any=1;
+        if(c=='\n'){(*line_no)++;if(n&&(*line)[n-1]=='\r')(*line)[--n]=0;
+            if(n&&(*line)[n-1]=='\\'){(*line)[n-1]=' ';continue;}break;}
+        if(put(m,*line,&n,one))return 0;
+    }return any;
 }
 typedef struct Condition {int parent,match,had_else;} Condition;
-static int condition(Make *m,char *s,Condition *stack,int *count,int *active) {
+static int condition_scoped(Make *m,char *s,Condition *stack,int *count,int *active);
+static int condition(Make *m,char *s,Condition *stack,int *count,int *active) {size_t mark=m->serial;int rc=condition_scoped(m,s,stack,count,active);scope_end(m,mark,0);return rc;}
+static int condition_scoped(Make *m,char *s,Condition *stack,int *count,int *active) {
     char *arg=s;int kind=0,match=0;
     {const char *names[]={"ifeq","ifneq","ifdef","ifndef","else","endif"};int j;
      for(j=0;j<6;j++){size_t len=strlen(names[j]);if(!strncmp(s,names[j],len)&&(!s[len]||isspace((unsigned char)s[len])))break;}
@@ -427,9 +504,9 @@ static int condition(Make *m,char *s,Condition *stack,int *count,int *active) {
     }
     if(*count==8)return fail(m,"conditional nesting limit",0);
     if(*active) {
-        char expanded[TEXT];
+        char *expanded=temp_copy(m,"");
         if(kind<=2) {
-            char *comma,*end;char lhs[TEXT],rhs[TEXT];size_t len=strlen(arg);
+            char *comma,*end;char *lhs=temp_copy(m,""),*rhs=temp_copy(m,"");size_t len=strlen(arg);
             if(*arg=='\''||*arg=='"') {
                 char quote=*arg++;end=arg;while(*arg&&*arg!=quote)arg++;
                 if(!*arg)return fail(m,"unterminated quoted conditional",s);*arg++=0;arg=trim(arg);
@@ -453,27 +530,31 @@ static int condition(Make *m,char *s,Condition *stack,int *count,int *active) {
     stack[*count].parent=*active;stack[*count].match=match;stack[*count].had_else=0;(*count)++;
     *active=*active&&match;return 1;
 }
-typedef struct MergeDeps {char old[TEXT],added[TEXT],result[TEXT];char *names[WORDS];int normal[WORDS],count;} MergeDeps;
-static int append_raw(Make *m,Rule *rule,const char *text) {
-    char buffer[TEXT],input[TEXT],*args[WORDS+1],*bar;size_t used=0;int n,i;
-    buffer[0]=0;if(rule->normal_raw&&put(m,buffer,&used,rule->normal_raw))return -1;
-    strcpy(input,text);bar=separator(input,'|');if(bar)*bar=0;n=words(m,input,args,0);if(n<0)return -1;
+typedef struct MergeDeps {char *old,*added,*result;char **names;unsigned char normal[WORD_LIMIT];int count;} MergeDeps;
+static int append_raw_scoped(Make *m,Rule *rule,const char *text);
+static int append_raw(Make *m,Rule *rule,const char *text) {size_t mark=m->serial;int rc=append_raw_scoped(m,rule,text);scope_end(m,mark,0);return rc;}
+static int append_raw_scoped(Make *m,Rule *rule,const char *text) {
+    char *buffer=temp_copy(m,""),*input=temp_copy(m,""),**args=0,*bar;size_t used=0;int n,i;
+    if(!buffer)return -1;buffer[0]=0;if(rule->normal_raw&&put(m,buffer,&used,rule->normal_raw))return -1;
+    if(reserve(m,&input,strlen(text)))return -1;strcpy(input,text);bar=separator(input,'|');if(bar)*bar=0;n=words(m,input,&args,0);if(n<0)return -1;
     for(i=0;i<n;i++){const char *p;if(used&&put(m,buffer,&used," "))return -1;if(put(m,buffer,&used,"\""))return -1;
         for(p=args[i];*p;p++){char c[2]={*p,0};if((*p=='"'||*p=='\\')&&put(m,buffer,&used,"\\"))return -1;if(put(m,buffer,&used,c))return -1;}
         if(put(m,buffer,&used,"\""))return -1;}
     {char *raw=copy(m,buffer);if(!raw)return -1;if(rule->normal_raw)release(m,rule->normal_raw,strlen(rule->normal_raw)+1);rule->normal_raw=raw;}return 0;
 }
-static int merge_dependencies(Make *m,Rule *rule,const char *text) {
+static int merge_dependencies_scoped(Make *m,Rule *rule,const char *text);
+static int merge_dependencies(Make *m,Rule *rule,const char *text) {size_t mark=m->serial;int rc=merge_dependencies_scoped(m,rule,text);scope_end(m,mark,0);return rc;}
+static int merge_dependencies_scoped(Make *m,Rule *rule,const char *text) {
     MergeDeps *d=(MergeDeps *)alloc(m,sizeof(*d));char *sets[2];int k,i,j,rc=-1;size_t used=0;
-    if(!d)return -1;strcpy(d->old,rule->deps?rule->deps:"");strcpy(d->added,text);sets[0]=d->old;sets[1]=d->added;
+    if(!d)return -1;d->old=temp_copy(m,rule->deps?rule->deps:"");d->added=temp_copy(m,text);d->result=temp_copy(m,"");if(!d->old||!d->added||!d->result)goto done;sets[0]=d->old;sets[1]=d->added;
     for(k=0;k<2;k++) {
-        char *part=sets[k],*bar=separator(part,'|'),*args[WORDS+1];int count,phase;
+        char *part=sets[k],*bar=separator(part,'|'),**args=0;int count,phase;
         if(bar){*bar++=0;if(separator(bar,'|')){fail(m,"multiple order-only separators",0);goto done;}}
         for(phase=0;phase<2;phase++) {
-            if(phase&&!bar)break;count=words(m,phase?bar:part,args,0);if(count<0)goto done;
+            if(phase&&!bar)break;count=words(m,phase?bar:part,&args,0);if(count<0)goto done;
             for(i=0;i<count;i++) {
                 for(j=0;j<d->count;j++)if(!strcmp(d->names[j],args[i]))break;
-                if(j==d->count){if(j==WORDS){fail(m,"too many merged prerequisites",0);goto done;}d->names[d->count++]=args[i];}
+                if(j==d->count){if(j==WORD_LIMIT){fail(m,"too many merged prerequisites",0);goto done;}if(word_push(m,&d->names,d->count,args[i]))goto done;d->count++;}
                 if(!phase)d->normal[j]=1;
             }
         }
@@ -499,38 +580,40 @@ static Rule *explicit_rule(Make *m,const char *target) {
     r=(Rule *)alloc(m,sizeof(*r));if(!r)return 0;r->target=copy(m,target);r->deps=copy(m,"");if(!r->target||!r->deps)return 0;
     if(m->last)m->last->next=r;else m->rules=r;m->last=r;return r;
 }
-static int target_assignment(Make *m,char *target,char *text) {
-    char *eq=separator(text,'='),*name,*value,*names[WORDS+1];int forced=0,op='=',n;Rule *r;Binding *b;
+static int target_assignment_scoped(Make *m,char *target,char *text);
+static int target_assignment(Make *m,char *target,char *text) {size_t mark=m->serial;int rc=target_assignment_scoped(m,target,text);scope_end(m,mark,0);return rc;}
+static int target_assignment_scoped(Make *m,char *target,char *text) {
+    char *eq=separator(text,'='),*name,*value,**names=0;int forced=0,op='=',n;Rule *r;Binding *b;
     if(!eq)return 0;
     if(!strncmp(text,"override",8)&&isspace((unsigned char)text[8])){forced=1;text=trim(text+8);eq=separator(text,'=');}
     if(!eq)return fail(m,"target assignment needs equals",0);
     if(eq>text&&strchr(":?+",eq[-1]))op=*--eq;
     value=strchr(eq,'=')+1;*eq=0;name=trim(text);value=trim(value);
     if(!*name||strpbrk(name," \t\r\n"))return fail(m,"invalid target variable name",name);
-    n=words(m,target,names,0);if(n!=1)return fail(m,"target variables require one target",0);
+    n=words(m,target,&names,0);if(n!=1)return fail(m,"target variables require one target",0);
     {char *percent=strchr(names[0],'%');if(percent&&strchr(percent+1,'%'))return fail(m,"multiple percent signs in variable pattern",names[0]);}
     r=explicit_rule(m,names[0]);if(!r)return -1;
     b=(Binding *)alloc(m,sizeof(*b));if(!b)return -1;b->name=copy(m,name);b->op=op;b->forced=forced;
-    if(op==':'){char expanded[TEXT];if(expand(m,value,0,expanded,0))return -1;b->value=copy(m,expanded);}else b->value=copy(m,value);
+    if(op==':'){char *expanded=temp_copy(m,"");if(expand(m,value,0,expanded,0))return -1;b->value=copy(m,expanded);}else b->value=copy(m,value);
     if(!b->name||!b->value)return -1;
     if(r->last_binding)r->last_binding->next=b;else r->bindings=b;r->last_binding=b;
     m->current=0;m->multi_rule=0;m->recipe_conflict=0;return 1;
 }
-static int parse(Make *m,const char *path,int optional,int depth) {
-    FILE *f;char line[TEXT];int line_no=0,ncond=0,active=1,group_count=0;Condition conditions[8];Rule *group[WORDS];size_t group_raw_start[WORDS];int recipe_started=0;
+static int parse_scoped(Make *m,const char *path,int optional,int depth);
+static int parse(Make *m,const char *path,int optional,int depth) {size_t mark=m->serial;int rc=parse_scoped(m,path,optional,depth);scope_end(m,mark,0);return rc;}
+static int parse_scoped(Make *m,const char *path,int optional,int depth) {
+    FILE *f;char *line=temp_copy(m,"");int line_no=0,ncond=0,active=1,group_count=0;Condition conditions[8];Rule **group=0;size_t *group_raw_start=0;int recipe_started=0;
+    if(!line)return -1;
     if(depth>8)return fail(m,"include nesting/cycle limit",path);
+
     f=fopen(path,"r");if(!f){if(optional&&errno==ENOENT)return 0;return fail(m,"cannot read makefile",path);}
-    {Var *v=variable(m,"MAKEFILE_LIST");char list[TEXT];size_t used=0;list[0]=0;
+    {Var *v=variable(m,"MAKEFILE_LIST");char *list=temp_copy(m,"");size_t used=0;if(!list){fclose(f);return -1;}list[0]=0;
      if((v&&put(m,list,&used,v->value))||(used&&put(m,list,&used," "))||put(m,list,&used,path)){fclose(f);return -1;}
      if(setvar(m,"MAKEFILE_LIST",list,':',2)){fclose(f);return -1;}
      v=variable(m,"MAKEFILE_LIST");v->overridden=0;v->command=0;}
-    while(readline(line,sizeof(line),f)) {
-        size_t len=strlen(line);char *s,*colon;int recipe=line[0]=='\t',ar;line_no++;
-        if(len==TEXT-1&&line[len-1]!='\n'){fail(m,"makefile line too long",path);break;}
-        while(len>=2&&line[len-2]=='\\'&&line[len-1]=='\n') {
-            line[len-2]=' ';len--;if(!readline(line+len-1,(int)(sizeof(line)-len+1),f))break;
-            len=strlen(line);line_no++;if(len==TEXT-1&&line[len-1]!='\n'){fail(m,"continued line too long",path);break;}
-        }
+    {size_t line_mark=m->serial;
+    while((scope_end(m,line_mark,line),readline(m,&line,f,&line_no))) {
+        size_t len=strlen(line);char *s,*colon;int recipe=line[0]=='\t',ar;
         if(m->error)break;
         if(recipe) {
             Recipe *r;int j;if(!active)continue;
@@ -538,7 +621,7 @@ static int parse(Make *m,const char *path,int optional,int depth) {
             if(!m->current){fail(m,"recipe without a target",path);break;}
             if(!recipe_started){for(j=0;j<group_count;j++) {
                 Rule *gr=group[j];size_t start=group_raw_start[j];
-                if(start&&gr->normal_raw&&strlen(gr->normal_raw)>start){char rotated[TEXT];size_t z=0;rotated[0]=0;
+                if(start&&gr->normal_raw&&strlen(gr->normal_raw)>start){char *rotated=temp_copy(m,"");size_t z=0;if(!rotated)break;rotated[0]=0;
                     if(put(m,rotated,&z,gr->normal_raw+start+1)||put(m,rotated,&z," "))break;
                     {char saved=gr->normal_raw[start];gr->normal_raw[start]=0;if(put(m,rotated,&z,gr->normal_raw)){gr->normal_raw[start]=saved;break;}gr->normal_raw[start]=saved;}
                     {char *raw=copy(m,rotated);if(!raw)break;release(m,gr->normal_raw,strlen(gr->normal_raw)+1);gr->normal_raw=raw;}
@@ -554,7 +637,7 @@ static int parse(Make *m,const char *path,int optional,int depth) {
         s=trim(line);if(!*s)continue;
         ar=condition(m,s,conditions,&ncond,&active);if(ar<0)break;if(ar)continue;
         if(!active)continue;
-        if(*s=='$'&&!separator(s,':')&&!separator(s,'=')){char expanded[TEXT];if(expand(m,s,0,expanded,0))break;if(!*trim(expanded))continue;fail(m,"unsupported expanded makefile statement",expanded);break;}
+        if(*s=='$'&&!separator(s,':')&&!separator(s,'=')){char *expanded=temp_copy(m,"");if(expand(m,s,0,expanded,0))break;if(!*trim(expanded))continue;fail(m,"unsupported expanded makefile statement",expanded);break;}
         if(!strncmp(s,"override",8)&&(!s[8]||isspace((unsigned char)s[8]))) {
             s=trim(s+8);
             if(!strncmp(s,"undefine",8)&&(!s[8]||isspace((unsigned char)s[8]))) {if(undefine(m,s+8,1))break;}
@@ -564,23 +647,24 @@ static int parse(Make *m,const char *path,int optional,int depth) {
         if(!strncmp(s,"undefine",8)&&(!s[8]||isspace((unsigned char)s[8]))) {if(undefine(m,s+8,0))break;m->current=0;continue;}
         ar=assignment(m,s,0);if(ar<0)break;if(ar){m->current=0;continue;}
         if(!strncmp(s,"include ",8)||!strncmp(s,"-include ",9)||!strncmp(s,"sinclude ",9)) {
-            int opt=*s!='i',n,i;char expanded[TEXT],*args[WORDS+1];s+=opt?9:8;
-            if(expand(m,s,0,expanded,0))break;n=words(m,expanded,args,0);if(n<0)break;
+            int opt=*s!='i',n,i;char *expanded=temp_copy(m,""),**args=0;s+=opt?9:8;
+            if(expand(m,s,0,expanded,0))break;n=words(m,expanded,&args,0);if(n<0)break;
             for(i=0;i<n;i++)if(parse(m,args[i],opt,depth+1))break;
             if(m->error)break;m->current=0;continue;
         }
         colon=separator(s,':');if(!colon){fail(m,"unsupported makefile statement",s);break;}
         *colon++=0;
-        {char target[TEXT],deps[TEXT],*ts[WORDS+1];int n,i;Rule *r;
+        {char *target=temp_copy(m,""),*deps=temp_copy(m,""),**ts=0;int n,i;Rule *r;
             if(expand(m,trim(s),0,target,0))break;
             ar=target_assignment(m,target,trim(colon));if(ar<0)break;if(ar)continue;
             if(expand(m,trim(colon),0,deps,0))break;
             if(strchr(deps,';')||strchr(deps,':')){fail(m,"unsupported rule syntax",deps);break;}
             if(!strcmp(target,".DELETE_ON_ERROR")){if(*trim(deps)){fail(m,".DELETE_ON_ERROR requires no prerequisites",0);break;}m->delete_on_error=1;m->current=0;continue;}
-            if(!strcmp(target,".PRECIOUS")){char merged[TEXT];size_t z=0;merged[0]=0;if(m->precious&&(put(m,merged,&z,m->precious)||put(m,merged,&z," ")))break;if(put(m,merged,&z,deps))break;m->precious=copy(m,merged);m->current=0;continue;}
-            if(!strcmp(target,".PHONY")) {char merged[TEXT];size_t z=0;merged[0]=0;if(m->phony&&(put(m,merged,&z,m->phony)||put(m,merged,&z," ")))break;if(put(m,merged,&z,deps))break;m->phony=copy(m,merged);m->current=0;continue;}
+            if(!strcmp(target,".PRECIOUS")){char *merged=temp_copy(m,"");size_t z=0;if(!merged)break;merged[0]=0;if(m->precious&&(put(m,merged,&z,m->precious)||put(m,merged,&z," ")))break;if(put(m,merged,&z,deps))break;{char *next=copy(m,merged);if(!next)break;release(m,m->precious,0);m->precious=next;}m->current=0;continue;}
+            if(!strcmp(target,".PHONY")) {char *merged=temp_copy(m,"");size_t z=0;if(!merged)break;merged[0]=0;if(m->phony&&(put(m,merged,&z,m->phony)||put(m,merged,&z," ")))break;if(put(m,merged,&z,deps))break;{char *next=copy(m,merged);if(!next)break;release(m,m->phony,0);m->phony=next;}m->current=0;continue;}
             if(strchr(target,'&')){fail(m,"grouped targets unsupported",0);break;}
-            n=words(m,target,ts,0);if(n<=0){fail(m,"rule needs a target",0);break;}
+            n=words(m,target,&ts,0);if(n<=0){fail(m,"rule needs a target",0);break;}
+            release(m,group,0);release(m,group_raw_start,0);group=(Rule **)alloc(m,(size_t)n*sizeof(*group));group_raw_start=(size_t *)alloc(m,(size_t)n*sizeof(*group_raw_start));if(!group||!group_raw_start)break;
             m->multi_rule=n>1;m->recipe_conflict=0;m->current=0;group_count=0;recipe_started=0;
             for(i=0;i<n;i++) {
                 if(n>1&&strchr(ts[i],'%')){fail(m,"multiple pattern targets unsupported",0);break;}
@@ -597,21 +681,22 @@ static int parse(Make *m,const char *path,int optional,int depth) {
             if(m->error)break;
         }
     }
+    }
     if(ncond&&!m->error)fail(m,"unterminated conditional",path);
-    if(ferror(f))fail(m,"error reading makefile",path);fclose(f);(void)line_no;return m->error?-1:0;
+    release(m,group,0);release(m,group_raw_start,0);if(ferror(f))fail(m,"error reading makefile",path);fclose(f);(void)line_no;return m->error?-1:0;
 }
 static int exists(const char *path,struct stat *st){return stat(path,st)==0;}
 static int isphony(Make *m,const char *name) {
     const char *p=m->phony?m->phony:"";size_t len=strlen(name);
     while(*p){while(isspace((unsigned char)*p))p++;if(!strncmp(p,name,len)&&(!p[len]||isspace((unsigned char)p[len])))return 1;while(*p&&!isspace((unsigned char)*p))p++;}return 0;
 }
-static int pattern(const char *pat,const char *target,char *stem) {
+static int pattern(Make *m,const char *pat,const char *target,char **stemp) {
     const char *p=strchr(pat,'%');size_t pre,post,n;if(!p)return 0;pre=(size_t)(p-pat);post=strlen(p+1);n=strlen(target);
     if(n<pre+post||strncmp(pat,target,pre)||strcmp(p+1,target+n-post))return 0;
-    memcpy(stem,target+pre,n-pre-post);stem[n-pre-post]=0;return 1;
+    if(reserve(m,stemp,n-pre-post))return 0;memcpy(*stemp,target+pre,n-pre-post);(*stemp)[n-pre-post]=0;return 1;
 }
-static int substitute(Make *m,const char *s,const char *stem,char *out) {
-    size_t n=0;out[0]=0;while(*s){char c[2]={*s++,0};if(put(m,out,&n,c[0]=='%'?stem:c))return -1;}return 0;
+static int substitute_impl(Make *m,const char *s,const char *stem,char **outp) {
+    size_t n=0;(*outp)[0]=0;while(*s){char c[2]={*s++,0};if(put(m,(*outp),&n,c[0]=='%'?stem:c))return -1;}return 0;
 }
 static int mkdir_one(const char *s) {
 #ifdef _WIN32
@@ -626,13 +711,16 @@ static int mkdir_p(char *s) {
     if(mkdir_one(s)&&errno!=EEXIST)return -1;
     return stat(s,&st)||!S_ISDIR(st.st_mode)?-1:0;
 }
-static int execute(Make *m,const char *text,const Auto *a) {
-    char expanded[TEXT],*args[WORDS+2],*s;int n,quiet=0,ignore=0,rc=0,i;
+static int execute_scoped(Make *m,const char *text,const Auto *a);
+static int execute(Make *m,const char *text,const Auto *a) {size_t mark=m->serial;int rc=execute_scoped(m,text,a);scope_end(m,mark,0);return rc;}
+static int execute_scoped(Make *m,const char *text,const Auto *a) {
+    char *expanded=temp_copy(m,""),**args=0,*s;int n,quiet=0,ignore=0,rc=0,i;
     s=(char *)text;while(*s=='@'||*s=='-'){if(*s=='@')quiet=1;else ignore=1;s++;}
     if(expand(m,s,a,expanded,0))return -1;
     if(m->dry||(!quiet&&!m->silent)) {puts(expanded);fflush(stdout);}
-    n=words(m,expanded,args+1,1);if(n<0)return -1;if(!n)return 0;
+    n=words(m,expanded,&args,1);if(n<0)return -1;if(!n)return 0;
     if(m->dry)return 0;
+    {char **with_tool=(char **)temporary(m,(n+2)*sizeof(char *));if(!with_tool)return -1;memcpy(with_tool+1,args,(n+1)*sizeof(char *));args=with_tool;}
     args[0]="xhccm";
     if(!strcmp(args[1],"echo")) {for(i=2;i<=n;i++)printf("%s%s",i>2?" ":"",args[i]);putchar('\n');}
     else if(!strcmp(args[1],"mkdir")) {
@@ -661,10 +749,12 @@ static int execute(Make *m,const char *text,const Auto *a) {
     if(rc){fprintf(stderr,"xhccm make: recipe failed (%d)%s\n",rc,ignore?" (ignored)":"");if(!ignore){m->command_failed=1;return -1;}}
     return 0;
 }
-static void delete_failed_target(Make *m,const char *name,int had_before,const struct stat *before) {
-    struct stat after;char list[TEXT],*items[WORDS+1];int count,i,changed;
+static void delete_failed_target_scoped(Make *m,const char *name,int had_before,const struct stat *before);
+static void delete_failed_target(Make *m,const char *name,int had_before,const struct stat *before) {size_t mark=m->serial;delete_failed_target_scoped(m,name,had_before,before);scope_end(m,mark,0);}
+static void delete_failed_target_scoped(Make *m,const char *name,int had_before,const struct stat *before) {
+    struct stat after;char *list=temp_copy(m,""),**items=0;int count,i,changed;
     if(!m->delete_on_error||!m->command_failed||m->dry)return;
-    if(m->precious){strcpy(list,m->precious);count=words(m,list,items,0);if(count<0)return;
+    if(m->precious){if(reserve(m,&list,strlen(m->precious)))return;strcpy(list,m->precious);count=words(m,list,&items,0);if(count<0)return;
         for(i=0;i<count;i++){const char *stem;size_t length;if(matchword(items[i],name,&stem,&length))return;}}
 #ifdef _WIN32
     if(stat(name,&after)||!S_ISREG(after.st_mode))return;
@@ -679,39 +769,41 @@ static void delete_failed_target(Make *m,const char *name,int had_before,const s
     if(remove(name))fprintf(stderr,"xhccm make: cannot delete failed target %s: %s\n",name,strerror(errno));
     else fprintf(stderr,"xhccm make: deleted failed target: %s\n",name);
 }
-typedef struct Frame {char deps[TEXT],all[TEXT],stem[TEXT];char *dv[WORDS+1];Rule combined;char *newer,*order,*plus;size_t list_bytes,plus_bytes;} Frame;
+typedef struct Frame {char *deps,*all,*stem;char **dv;Rule combined;char *newer,*order,*plus;size_t list_bytes,plus_bytes;} Frame;
 static void release_frame(Make *m,Frame *frame) {
     if(!frame)return;
-    release(m,frame->newer,frame->list_bytes);release(m,frame->order,frame->list_bytes);release(m,frame->plus,frame->plus_bytes);
+    release(m,frame->newer,0);release(m,frame->order,0);release(m,frame->plus,0);
     if(frame->combined.normal_raw)release(m,frame->combined.normal_raw,strlen(frame->combined.normal_raw)+1);
     if(frame->combined.deps)release(m,frame->combined.deps,strlen(frame->combined.deps)+1);
     release(m,frame,sizeof(*frame));
 }
 static int build(Make *m,const char *name,int depth);
-static int build_impl(Make *m,const char *name,int depth) {
+static int build_impl_scoped(Make *m,const char *name,int depth);
+static int build_impl(Make *m,const char *name,int depth) {size_t mark=m->serial;int rc=build_impl_scoped(m,name,depth);scope_end(m,mark,0);return rc;}
+static int build_impl_scoped(Make *m,const char *name,int depth) {
     Node *node,*depnode;Rule *r,*chosen=0;Recipe *recipe;struct stat st,depst;
     Frame *frame=0;char *deps,*all,*stem,**dv;int dn,i,present,dirty,phony,normal;size_t used=0,newer_used=0,order_used=0;
-    if(strlen(name)>=TEXT)return fail(m,"target path too long",0);
+    if(strlen(name)>=TEXT_LIMIT)return fail(m,"target path too long",0);
     if(depth>DEPTH)return fail(m,"dependency nesting limit",name);
     for(node=m->nodes;node;node=node->next)if(!strcmp(node->name,name))break;
     if(node){if(node->state==1)return fail(m,"dependency cycle",name);return node->failed?-1:0;}
     node=(Node *)alloc(m,sizeof(*node));if(!node)return -1;node->name=copy(m,name);if(!node->name)return -1;node->next=m->nodes;m->nodes=node;node->state=1;
-    frame=(Frame *)alloc(m,sizeof(*frame));if(!frame)goto bad;
+    frame=(Frame *)alloc(m,sizeof(*frame));if(!frame)goto bad;frame->deps=temp_copy(m,"");frame->all=temp_copy(m,"");frame->stem=temp_copy(m,"");if(m->error)goto bad;
     deps=frame->deps;all=frame->all;stem=frame->stem;dv=frame->dv;
     for(r=m->rules;r;r=r->next)if(!strcmp(r->target,name)){chosen=r;break;}
-    if(!chosen||!chosen->recipes)for(r=m->rules;r;r=r->next)if(r->recipes&&pattern(r->target,name,stem)) {
+    if(!chosen||!chosen->recipes)for(r=m->rules;r;r=r->next)if(r->recipes&&pattern(m,r->target,name,&stem)) {
         if(chosen) {
-            Rule *combined=&frame->combined;char *expanded=(char *)alloc(m,TEXT);
-            if(!expanded)goto bad;if(substitute(m,r->deps,stem,expanded)){release(m,expanded,TEXT);goto bad;}
-            if(merge_dependencies(m,combined,expanded)||merge_dependencies(m,combined,chosen->deps)){release(m,expanded,TEXT);goto bad;}
+            Rule *combined=&frame->combined;char *expanded=temp_copy(m,"");
+            if(!expanded)goto bad;if(substitute(m,r->deps,stem,expanded)){release(m,expanded,TEXT_LIMIT);goto bad;}
+            if(merge_dependencies(m,combined,expanded)||merge_dependencies(m,combined,chosen->deps)){release(m,expanded,TEXT_LIMIT);goto bad;}
             if(combined->normal_raw)release(m,combined->normal_raw,strlen(combined->normal_raw)+1);combined->normal_raw=0;
-            if(substitute(m,r->normal_raw?r->normal_raw:r->deps,stem,expanded)||append_raw(m,combined,expanded)||append_raw(m,combined,chosen->normal_raw?chosen->normal_raw:chosen->deps)){release(m,expanded,TEXT);goto bad;}
-            release(m,expanded,TEXT);combined->target=(char *)name;combined->recipes=r->recipes;chosen=combined;
+            if(substitute(m,r->normal_raw?r->normal_raw:r->deps,stem,expanded)||append_raw(m,combined,expanded)||append_raw(m,combined,chosen->normal_raw?chosen->normal_raw:chosen->deps)){release(m,expanded,TEXT_LIMIT);goto bad;}
+            release(m,expanded,TEXT_LIMIT);combined->target=(char *)name;combined->recipes=r->recipes;chosen=combined;
         }else chosen=r;break;
     }
     if(!chosen&&strlen(name)>2&&!strcmp(name+strlen(name)-2,".o"))
         for(r=m->rules;r;r=r->next)if(!strcmp(r->target,".c.o")) {
-            size_t len=strlen(name);chosen=r;memcpy(stem,name,len-2);stem[len-2]=0;break;
+            size_t len=strlen(name);chosen=r;if(reserve(m,&stem,len))goto bad;memcpy(stem,name,len-2);stem[len-2]=0;break;
         }
     present=exists(name,&st);phony=isphony(m,name);dirty=m->force||!present||phony;
     if(chosen) {
@@ -720,12 +812,12 @@ static int build_impl(Make *m,const char *name,int depth) {
     }
     else {
         size_t len=strlen(name);deps[0]=0;
-        if(len>2&&!strcmp(name+len-2,".o")) {memcpy(stem,name,len-2);stem[len-2]=0;if(len+3>=TEXT){fail(m,"target path too long",name);goto bad;}deps[0]='"';memcpy(deps+1,name,len-1);deps[len]='c';deps[len+1]='"';deps[len+2]=0;}
+        if(len>2&&!strcmp(name+len-2,".o")) {if(reserve(m,&stem,len))goto bad;memcpy(stem,name,len-2);stem[len-2]=0;if(len+3>=TEXT_LIMIT){fail(m,"target path too long",name);goto bad;}if(reserve(m,&deps,len+2))goto bad;deps[0]='"';memcpy(deps+1,name,len-1);deps[len]='c';deps[len+1]='"';deps[len+2]=0;}
         else if(!present&&!phony){fail(m,"no rule to make target",name);goto bad;}
     }
-    {char raw[TEXT],*items[WORDS+1];const char *source=chosen&&chosen->normal_raw?chosen->normal_raw:deps;int count,j;size_t z=0;
+    {char *raw=temp_copy(m,""),**items=0;const char *source=chosen&&chosen->normal_raw?chosen->normal_raw:deps;int count,j;size_t z=0;
      if(substitute(m,source,stem,raw))goto bad;frame->plus_bytes=strlen(raw)+1;frame->plus=(char *)alloc(m,frame->plus_bytes);if(!frame->plus)goto bad;
-     {char *bar=separator(raw,'|');if(bar)*bar=0;}count=words(m,raw,items,0);if(count<0)goto bad;
+     {char *bar=separator(raw,'|');if(bar)*bar=0;}count=words(m,raw,&items,0);if(count<0)goto bad;
      all[0]=0;for(j=0;j<count;j++){int k;if(z&&put(m,frame->plus,&z," "))goto bad;if(put(m,frame->plus,&z,items[j]))goto bad;
        for(k=0;k<j;k++)if(!strcmp(items[k],items[j]))break;
        if(k==j){if(used&&put(m,all,&used," "))goto bad;if(put(m,all,&used,items[j]))goto bad;}}}
@@ -737,9 +829,9 @@ static int build_impl(Make *m,const char *name,int depth) {
     {char *p=deps,*bar=0;int quote=0;
      for(;*p;p++){if(*p=='\\'&&p[1]){p++;continue;}if(*p=='\''||*p=='"'){if(!quote)quote=*p;else if(quote==*p)quote=0;continue;}
        if(*p=='|'&&!quote){if(bar){fail(m,"multiple order-only separators",0);goto bad;}bar=p;}}
-     if(bar){int more,j;char *ov[WORDS+1];*bar=0;dn=words(m,deps,dv,0);if(dn<0)goto bad;normal=dn;
-       more=words(m,bar+1,ov,0);if(more<0)goto bad;if(dn+more>WORDS){fail(m,"too many prerequisites",0);goto bad;}for(j=0;j<more;j++)dv[dn+j]=ov[j];dn+=more;
-     }else {dn=words(m,deps,dv,0);normal=dn;}}
+     if(bar){int more,j;char **ov=0;*bar=0;dn=words(m,deps,&dv,0);if(dn<0)goto bad;normal=dn;
+       more=words(m,bar+1,&ov,0);if(more<0)goto bad;if(dn+more>WORD_LIMIT){fail(m,"too many prerequisites",0);goto bad;}for(j=0;j<more;j++)if(word_push(m,&dv,dn+j,ov[j]))goto bad;dn+=more;
+     }else {dn=words(m,deps,&dv,0);normal=dn;}}
     if(dn<0)goto bad;
     /* An existing file without an explicit rule is a leaf when no implicit
      * source exists. Preserve implicit rebuilds when the source is present. */
@@ -789,7 +881,7 @@ static int apply_bindings(Make *m,Binding *bindings) {
         if(b->op==':')local->simple=1;
     }return 0;
 }
-typedef struct PatternBindings {Rule *rules[WORDS];size_t stems[WORDS];int count;} PatternBindings;
+typedef struct PatternBindings {Rule *rules[PATTERN_LIMIT];size_t stems[PATTERN_LIMIT];int count;} PatternBindings;
 static int build(Make *m,const char *name,int depth) {
     Rule *rule,*explicit=0;Var *saved=m->vars,*v;PatternBindings *matches=0;int rc=-1,i,j;
     for(rule=m->rules;rule;rule=rule->next)if(rule->bindings) {
@@ -797,7 +889,7 @@ static int build(Make *m,const char *name,int depth) {
         if(!strchr(rule->target,'%')){if(!strcmp(rule->target,name))explicit=rule;continue;}
         if(!matchword(rule->target,name,&stem,&length))continue;
         if(!matches){matches=(PatternBindings *)alloc(m,sizeof(*matches));if(!matches)goto done;}
-        if(matches->count==WORDS){fail(m,"too many matching variable patterns",name);goto done;}
+        if(matches->count==PATTERN_LIMIT){fail(m,"too many matching variable patterns",name);goto done;}
         i=matches->count++;while(i&&matches->stems[i-1]<length){matches->rules[i]=matches->rules[i-1];matches->stems[i]=matches->stems[i-1];i--;}
         matches->rules[i]=rule;matches->stems[i]=length;
     }
@@ -809,7 +901,7 @@ done:
     release(m,matches,sizeof(*matches));return rc;
 }
 int xh_make_main(int argc,char **argv) {
-    Make m;int i,rc=0,nt=0;char *targets[WORDS],*file="Makefile",cwd[TEXT];Mem *p;
+    Make m;int i,rc=0,nt=0;char **targets=0,*file="Makefile",cwd[PATH_LIMIT];Mem *p;
     memset(&m,0,sizeof(m));if(!getcwd(cwd,sizeof(cwd)))return 1;
     setvar(&m,"CC","arm-none-eabi-gcc",'=',0);
     if(variable(&m,"CC"))variable(&m,"CC")->is_default=1;
@@ -828,17 +920,35 @@ int xh_make_main(int argc,char **argv) {
         else if(!strcmp(arg,"-f")||!strcmp(arg,"-C")||!strcmp(arg,"--file")||!strcmp(arg,"--directory")) {int isfile=!strcmp(arg,"-f")||!strcmp(arg,"--file");if(++i==argc){fail(&m,"option needs value",arg);break;}if(isfile)file=argv[i];else if(chdir(argv[i])){fail(&m,"cannot change directory",argv[i]);break;}}
         else if(!strncmp(arg,"-j",2)) {const char *jobs=arg+2;if(!*jobs&&i+1<argc)jobs=argv[++i];if(strcmp(jobs,"1")){fail(&m,"only serial -j1 is supported",arg);break;}}
         else if(arg[0]=='-'&&arg[1]) {char *c=arg+1;for(;*c;c++){if(*c=='n')m.dry=1;else if(*c=='B')m.force=1;else if(*c=='s')m.silent=1;else if(*c=='k')m.keep=1;else {fail(&m,"unsupported option",arg);break;}}}
-        else if(strchr(arg,'=')) {char *s=copy(&m,arg);if(!s||assignment(&m,s,1)<0)break;}
-        else if(nt<WORDS)targets[nt++]=arg;else {fail(&m,"too many targets",0);break;}
+        else if(strchr(arg,'=')) {char *s=temp_copy(&m,arg);if(!s||assignment(&m,s,1)<0)break;release(&m,s,0);}
+        else if(nt<WORD_LIMIT){if(word_push(&m,&targets,nt,arg))break;nt++;}else {fail(&m,"too many targets",0);break;}
     }
     if(!m.error&&parse(&m,file,0,0)==0) {
         if(!nt){
-            Var *goal=variable(&m,".DEFAULT_GOAL");char expanded[TEXT],*goals[WORDS+1];int count=0;
-            if(goal&&*goal->value){if(!expand(&m,goal->value,0,expanded,0)){count=words(&m,expanded,goals,0);if(count!=1)fail(&m,".DEFAULT_GOAL must name one target",0);else targets[nt++]=copy(&m,goals[0]);}}
-            else if(m.first)targets[nt++]=m.first;else fail(&m,"no default target",0);
+            Var *goal=variable(&m,".DEFAULT_GOAL");char *expanded=temp_copy(&m,""),**goals=0;int count=0;
+            if(goal&&*goal->value){if(!expand(&m,goal->value,0,expanded,0)){count=words(&m,expanded,&goals,0);if(count!=1)fail(&m,".DEFAULT_GOAL must name one target",0);else {if(!word_push(&m,&targets,nt,copy(&m,goals[0])))nt++;}}}
+            else if(m.first){if(!word_push(&m,&targets,nt,m.first))nt++;}else fail(&m,"no default target",0);
         }
         if(!m.error)for(i=0;i<nt;i++)if(build(&m,targets[i],0)){rc=1;if(!m.keep)break;}
     }
     if(m.error)rc=1;if(chdir(cwd))rc=1;
     while((p=m.mem)!=0){m.mem=p->next;free(p);}return rc;
 }
+
+static int replacement_value(Make *m,char **outp,size_t *used,const char *to,const char *stem,size_t length) {if(reserve(m,outp,0))return -1;return replacement_impl(m,outp,used,to,stem,length);}
+
+static int transform_value(Make *m,int kind,char *values[3],char **outp) {if(reserve(m,outp,0))return -1;return transform_impl(m,kind,values,outp);}
+
+static int wildcard_value(Make *m,char *patterns,char **outp) {if(reserve(m,outp,0))return -1;return wildcard_impl(m,patterns,outp);}
+
+static int absolute_path_value(Make *m,const char *path,char **outp,char **scratchp) {if(reserve(m,outp,0))return -1;return absolute_path_impl(m,path,outp,scratchp);}
+
+static int function_inner_value(Make *m,char *expr,const Auto *a,char **outp,int depth,char *values[3]) {if(reserve(m,outp,0))return -1;return function_inner_impl(m,expr,a,outp,depth,values);}
+
+static int function_value(Make *m,char *expr,const Auto *a,char **outp,int depth) {size_t mark=m->serial;int rc;if(reserve(m,outp,0))return -1;rc=function_impl(m,expr,a,outp,depth);scope_end(m,mark,*outp);return rc;}
+
+static int substitution_ref_value(Make *m,char *expr,const Auto *a,char **outp,int depth) {size_t mark=m->serial;int rc;if(reserve(m,outp,0))return -1;rc=substitution_ref_impl(m,expr,a,outp,depth);scope_end(m,mark,*outp);return rc;}
+
+static int expand_value(Make *m,const char *s,const Auto *a,char **outp,int depth) {size_t mark=m->serial;int rc;if(reserve(m,outp,0))return -1;rc=expand_impl(m,s,a,outp,depth);scope_end(m,mark,*outp);return rc;}
+
+static int substitute_value(Make *m,const char *s,const char *stem,char **outp) {if(reserve(m,outp,0))return -1;return substitute_impl(m,s,stem,outp);}

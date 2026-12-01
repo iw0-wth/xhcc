@@ -91,7 +91,7 @@ Supported syntax and behavior:
   once per list word with a temporary simple variable. The local binding overrides
   file/command-line values during the loop, reports origin `automatic`, and is
   restored on exit (including failure). Nested loops are supported within the
-  ordinary expansion-depth, 128-word, 2047-byte and memory limits.
+  ordinary expansion-call-depth, 8192-word, 262144-byte and shared memory limits.
   `findstring find,in` returns the searched substring if present, otherwise empty.
   `join list1,list2` concatenates corresponding words, preserving unmatched words
   from the longer list. Both lists use normal whitespace splitting.
@@ -99,7 +99,7 @@ Supported syntax and behavior:
   component. Directory components must be literal; bracket classes, backslashes,
   and whitespace in discovered paths are rejected. Unmatched patterns contribute
   no words. Results from all patterns are byte-sorted and deduplicated, capped
-  at 128 paths and the text limit. Hidden names require a pattern starting with
+  at 8192 paths and the shared text/memory limits. Hidden names require a pattern starting with
   `.`; `.` and `..` are omitted. This function reads directories through WASI/POSIX
   `opendir`/`readdir`; recipe arguments and ordinary prerequisites are not globbed.
 - `origin NAME` returns `undefined`, `default`, `file`, `command line`, `override`, or
@@ -154,7 +154,7 @@ Supported syntax and behavior:
   or were rebuilt during traversal, and lists all normal prerequisites when
   the target is missing. This includes coarse-timestamp rebuild propagation.
   `$|` lists order-only prerequisites once. Additional temporary list storage
-  is allocated according to the actual dependency text length, shares the 64 KiB
+  is allocated according to the actual dependency text length, shares the selected make request-memory
   budget, and is freed with the traversal frame. `$+` preserves repeated normal
   prerequisite occurrences and excludes order-only prerequisites. A separate
   canonical quoted list retains raw order using actual-length budgeted storage.
@@ -222,14 +222,11 @@ scripts, and arbitrary external linker commands are outside this subset. Unsuppo
 Pattern rules retain first-match selection without GNU implicit-rule
 search/backtracking; duplicate pattern rules are not merged.
 
-Make state uses dynamically allocated, tracked storage with a 64 KiB default
-budget (`XH_MAKE_MEMORY`, overridable at compilation). Graph traversal scratch
-frames share that budget and are freed as traversal returns. Text/expanded
-lines are limited to 2047 bytes, words to 128, variable expansion to eight nested
-references, includes to eight levels, and graph traversal to 32 levels; the memory
-budget can reject a graph before its depth limit. All make allocations are freed
-on exit and the entry restores its original current directory. Compiler memory
-and package state are managed separately by the driver.
+Make state uses dynamically allocated, tracked storage: general builds allow 2 MiB requested memory, compact 64 KiB and large 4 MiB (`XH_MAKE_MEMORY`). Persistent graph allocations and temporary text, word vectors and traversal frames share this budget. Temporaries are tagged and reclaimed at their expansion/traversal scope; this does not free persistent variables or rules inserted during that scope. Buffer growth and argument vectors are dynamic, not enlarged recursive stack arrays.
+
+Expanded values are limited to 262144 bytes (NUL is additional), word lists to 8192 entries, expansion call depth to 32, includes to eight levels, and dependency traversal to 32 levels. Depth measures implementation expansion calls, not a promise of 32 arbitrarily nested GNU functions. Limits and request-memory failures diagnose rather than truncate; the memory cap can reject an operation before a per-value/count cap. Paths retain a 2048-byte bound and at most 128 matching variable patterns are applied to one target. All make allocations are freed on exit and the entry restores its original current directory. Compiler static storage and temporary heaps coexist with make state inside the same application memory; the driver manages their lifetimes separately.
+
+The real minimal MicroPython Makefile now parses beyond its 140-object, 5132-byte dependency declaration. Its next observed blocker is `vpath` in `py/mkrules.mk`; no claim of complete graph traversal, recipe execution or firmware build follows from that dry-run.
 
 Run `tests/test_make.py` after building `xhccm.wasm`. It defaults to Wasmtime and
 `build/wasm/xhccm.wasm`; `XHCCM_COMMAND` accepts a JSON command array for

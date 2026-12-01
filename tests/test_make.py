@@ -251,10 +251,10 @@ class MakeTests(unittest.TestCase):
         self.assertIn('recipe-stop', self.run_make(success=False).stderr)
 
     def test_wildcard_limits_and_rejected_patterns(self):
-        for index in range(129):
+        for index in range(8193):
             (self.directory / f'f{index:03}.dat').write_text('')
         self.makefile('FILES := $(wildcard *.dat)\nall:\n')
-        self.assertIn('too many wildcard paths', self.run_make(success=False).stderr)
+        self.assertIn('word list limit (8192 words)', self.run_make(success=False).stderr)
         for pattern in ['[ab].c', '*/one.c']:
             self.makefile(f'FILES := $(wildcard {pattern})\nall:\n')
             self.assertIn('unsupported', self.run_make(success=False).stderr)
@@ -328,8 +328,8 @@ class MakeTests(unittest.TestCase):
         for value in ['0', '-1', 'bad']:
             self.makefile(f'X := $(word {value},one two)\nall:\n')
             self.assertIn('positive integer', self.run_make(success=False).stderr)
-        self.makefile('X = ' + 'a' * 1100 + '\nY := $(X)$(X)\nall:\n')
-        self.assertIn('exceeds limit', self.run_make(success=False).stderr)
+        self.makefile('X = ' + 'a' * 131073 + '\nY := $(X)$(X)\nall:\n')
+        self.assertIn('expanded text limit (262144 bytes)', self.run_make(success=False).stderr)
         self.makefile('all:\n\techo $(shell echo forbidden)\n')
         self.assertIn('unsupported make function', self.run_make(success=False).stderr)
         self.makefile('all: bad good\nbad:\n\tunknown-tool\ngood:\n\techo survivor\n')
@@ -364,10 +364,10 @@ class MakeTests(unittest.TestCase):
         self.assertIn('selected', self.run_make(success=False).stderr)
         self.makefile('X := $(if ,safe,$(error selected-else))\nall:\n')
         self.assertIn('selected-else', self.run_make(success=False).stderr)
-        self.makefile('X := $(foreach i,' + ' '.join(['x'] * 129) + ',$(i))\nall:\n')
-        self.assertIn('too many function words', self.run_make(success=False).stderr)
-        self.makefile('TEXT = ' + 'x' * 1100 + '\nX := $(foreach i,a b,$(TEXT))\nall:\n')
-        self.assertIn('exceeds limit', self.run_make(success=False).stderr)
+        self.makefile('X := $(foreach i,' + ' '.join(['x'] * 8193) + ',$(i))\nall:\n')
+        self.assertIn('word list limit (8192 words)', self.run_make(success=False).stderr)
+        self.makefile('TEXT = ' + 'x' * 131072 + '\nX := $(foreach i,a b,$(TEXT))\nall:\n')
+        self.assertIn('expanded text limit (262144 bytes)', self.run_make(success=False).stderr)
 
     def test_override_include_compiler_and_flavor(self):
         (self.directory / 'override.mk').write_text(
