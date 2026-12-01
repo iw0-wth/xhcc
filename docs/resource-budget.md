@@ -57,6 +57,8 @@ attempt-14 的 140 个已验证对象中，最大机器码 `.text` 为 compile.o
 
 attempt-18 的隔离编译配置进一步降至 5 MiB arena／8 MiB linear／ASM 1 MiB／code 256 KiB。fresh 140/140 无 OOM 或 buffer 超限，全部对象与 attempt-17 相同，最大 arena 4459552 字节；同次构建 map 静态数据最高结束地址为 7537612。首轮固件链接成功且 ELF 与前批相同；新批次 Reset→main 与六阶段 REPL 重新执行通过，data/BSS CPU 写覆盖、LMA/VMA 和输入指纹检查正确；BIN 与全部 140 对象也与前批相同，独立 PT_LOAD 投影一致，差分及输入/资源/模块摘要已封存，未回退预算。此分项不代表包含运行时的总任务 RAM 已到 5～6 MiB。
 
+Symbol 容器阶段测量：parse/sema/IR 分别累计 1923/1494/1491 个 96 字节节点，共 471168 字节；链上最大 live 与累计量不同，不能按已摘链节点直接复用。阶段 scratch 实现只在 sym_init 和显式阶段结束释放稳定 64-node 页，名字、Type、param_types 与 alias 仍留普通 arena；默认每阶段最多 8192 节点。真实 compile.c 私有对象与基线相同，arena high 从 4459552 降至 3988384；页请求峰 31×6152=190712 字节，静态状态 24 字节，按每次 arena 分配和页转换采样的 arena+Symbol 请求峰为 3988384，最终页归零。libc allocator 内部开销、IR builder 和其他 heap/运行时仍需分项，不能称总 RAM 已为 4 MiB。attempt-19 已全新编译 140/140，全部对象与 attempt-18 相同，整批最大 arena 同样为 3988384 字节；新批次 ELF 与前批相同，独立自然 Reset→main 和六阶段 REPL 重新执行通过，data/BSS 初始化与批次指纹均正确；新配置降档仍需另外验证。
+
 函数级编译、持久 IR 外存和分阶段 arena 分区是后续方案；必须先证明跨函数符号、类型、优化及诊断引用的生命周期，不能直接按函数清空共享池。以上计量仅是 arena，规则解析堆、文件缓冲、临时登记节点和运行时开销另计。
 
 比较资源外置前后时，应保持相同编译器、优化参数、构建 profile 和输入功能，分别保存 JSON，再比较主模块 `file_bytes`、声明线性内存、静态数据结束地址以及各包资源大小。单纯主模块变小不能证明总 RAM 下降。

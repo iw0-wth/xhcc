@@ -47,7 +47,17 @@ typedef struct Symbol {
     struct Symbol *next;
 } Symbol;
 
+/* Whole-phase boundaries only: invalidate all Symbol borrows. Payload names,
+ * Types, parameter arrays and aliases remain in the ordinary arena. XHCC
+ * containers use stable 64-node heap pages, bounded by the build option
+ * ARK_SYM_SCRATCH_MAX_NODES (default 8192, permitted range 1..8192); exhausting
+ * that per-phase budget is fatal. Scope exit unlinks without reusing nodes.
+ * After mem_pool_reset, call sym_init before querying an existing table.
+ * Neither entry is safe while callers still borrow a Symbol pointer. */
 void    sym_init(void);
+/* Idempotent end-of-phase cleanup, including error/mode exits. Non-XHCC clears
+ * table roots only; its containers retain their original arena ownership. */
+void    sym_release(void);
 void    sym_enter_scope(void);
 void    sym_leave_scope(void);
 int     sym_current_scope(void);

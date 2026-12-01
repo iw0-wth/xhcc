@@ -29,7 +29,9 @@ int main(void){char temporary[32]="temporary_name";char *owned;Symbol *copied,*b
  {Symbol a=*same,b=*borrowed;a.name=b.name;a.next=b.next;
  if(memcmp(&a,&b,sizeof(Symbol)))return 5;}
  sym_enter_scope();start=mem_pool_used();sym_add_borrowed(SYM_TYPEDEF,owned,0,0);
- sym_leave_scope();if(mem_pool_used()<=start||sym_find(owned)!=borrowed||!ark_streq(owned,"arena_owned_name"))return 6;
+ /* XHCC Symbol containers are scratch-owned; borrowing adds no arena bytes.
+   * Scope exit must still preserve the outer binding and its arena-owned name. */
+  sym_leave_scope();if(mem_pool_used()!=start||sym_find(owned)!=borrowed||!ark_streq(owned,"arena_owned_name"))return 6;
  sym_init();if(sym_find(owned)||!ark_streq(owned,"arena_owned_name"))return 7;
  mem_pool_reset();sym_init();owned=mem_strdup("next_tu");borrowed=sym_add_borrowed(SYM_VAR,owned,0,0);
  if(sym_find("arena_owned_name")||sym_find("next_tu")!=borrowed||borrowed->name!=owned)return 8;

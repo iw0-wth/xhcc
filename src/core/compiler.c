@@ -24,6 +24,7 @@
 #include "irser.h"
 #include "diag.h"
 #ifdef XHCC
+#include "symtab.h"
 #include "xh_request.h"
 #include "xh_relocation.h"
 #include "xh_target_rules.h"
@@ -2416,6 +2417,11 @@ int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
         irgen_set_dynamic_stack_target(ark_streq(be->name,"arm"));
         memory_phase_begin(opts, "IR");
         ir = shared ? irgen_program_into(ast, shared) : irgen_program(ast);
+#ifdef XHCC
+        /* AST passes and IR lowering have finished borrowing Symbols. IR keeps
+         * arena-owned names and Types, so discard only the Symbol containers. */
+        sym_release();
+#endif
         memory_phase_end(opts);
         if (!ir) return ARK_ERR_IRGEN;
         if (g_irgen_errors > diag_before_irgen) {
@@ -2477,6 +2483,8 @@ int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
     diag_clear_source_provider();
     xh_source_close(&stream.reader);
     fs_spool_destroy(&stream.spool);
+    /* Also cover parse/sema errors, syntax-only and preprocessing exits. */
+    sym_release();
     return rc;
 }
 #endif
@@ -2613,6 +2621,8 @@ done:
     xh_engine_object_close(consumer.object);program_free(&heap,output,0,0);
     xh_engine_program_release(program);program_free(&heap,wire,0,0);
     if(opts->memory_report)ark_log("[xhcc] program requested heap peak %lu/%lu B (excludes allocation headers, runtime and frontend arena)\n",(unsigned long)heap.peak,(unsigned long)XH_PROGRAM_HEAP_MAX);
+    /* The consumer has returned and its AST adapter no longer borrows sema. */
+    sym_release();
     return rc;
 }
 #endif

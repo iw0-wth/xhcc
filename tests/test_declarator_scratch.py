@@ -114,8 +114,10 @@ int main(int argc,char **argv) {
         CHECK(!strcmp(vla->u.var.var_type->vla_bound->u.name,"n"));
         CHECK(!operand("missing")&&!blocks);CHECK(!operand("(sizeof(int (*)(int))")&&!blocks);
         errors=0;program("int (*bad[2])(int; int next;");CHECK(errors>0&&!blocks&&!heap);
-        /* Arena generation is independent of the next public parser entry. */
-        mem_pool_reset();errors=0;e=operand("(sizeof(int[2][3]))");CHECK(e&&!blocks&&!heap);
+        /* This standalone operand starts a new TU after resetting its payload
+         * arena. Unlike parse_program, the asm helper borrows the caller's
+         * symbol table (including typedefs), so the caller must initialize it. */
+        mem_pool_reset();sym_init();errors=0;e=operand("(sizeof(int[2][3]))");CHECK(e&&!blocks&&!heap);
     }
     /* Force stable-address chunk growth and release within one transaction. */
     mem_pool_reset();errors=0;strcpy(deep,"int ");
