@@ -31,10 +31,11 @@ typedef struct Var { struct Var *next; char *name,*value; int simple,command,is_
 typedef struct Recipe { struct Recipe *next; char *text; } Recipe;
 typedef struct Binding {struct Binding *next;char *name,*value;int op,forced;} Binding;
 typedef struct Rule { struct Rule *next; char *target,*deps,*normal_raw; Recipe *recipes,*last; Binding *bindings,*last_binding;} Rule;
-typedef struct Node { struct Node *next; char *name; int state,failed,changed; } Node;
+typedef struct Node { struct Node *next; char *name,*resolved; int state,failed,changed; } Node;
+typedef struct VPath {struct VPath *next;char *pattern,*dirs;} VPath;
 typedef struct Make {
     Mem *mem; size_t used, serial; Var *vars; Rule *rules,*last,*current;
-    Node *nodes; char *first,*phony,*precious; int error,dry,force,silent,keep,recipe_conflict,multi_rule,delete_on_error,command_failed;
+    Node *nodes; VPath *vpaths; char *search_path; char *first,*phony,*precious; int error,dry,force,silent,keep,recipe_conflict,multi_rule,delete_on_error,command_failed;
 } Make;
 typedef struct Auto { const char *target,*first,*all,*stem,*newer,*order,*plus; } Auto;
 static int fail(Make *m,const char *what,const char *detail) {
@@ -450,6 +451,29 @@ static int words(Make *m,char *s,char ***v,int commands) {
     }
     return n;
 }
+/* Search lists deliberately use POSIX colon/whitespace separators, not shell quoting. */
+static int search_dirs(Make *m,char *text,char ***dirs) {
+    char *p=text;int n=0;
+    while(*p){char *start;while(*p==':'||isspace((unsigned char)*p))p++;if(!*p)break;
+        start=p;while(*p&&*p!=':'&&!isspace((unsigned char)*p)) {
+            if(*p=='\\'||*p=='\''||*p=='"')return fail(m,"quoted or escaped search directories unsupported",text);p++;
+        }
+        if(*p)*p++=0;if(word_push(m,dirs,n++,start))return -1;
+    }return n;
+}
+static int vpath_directive(Make *m,const char *text) {
+    char *expanded=temp_copy(m,""),*pat,*dirs,*p,**items=0;VPath **link=&m->vpaths,*entry;int count;
+    if(expand(m,text,0,expanded,0))return -1;
+    pat=trim(expanded);p=pat;while(*p&&!isspace((unsigned char)*p))p++;if(*p)*p++=0;dirs=trim(p);
+    if(strchr(pat,'\\')||(strchr(pat,'%')&&strchr(strchr(pat,'%')+1,'%')))return fail(m,"unsupported vpath pattern",pat);
+    if(!*pat||!*dirs) {
+        while((entry=*link)!=0){if(!*pat||!strcmp(entry->pattern,pat)){*link=entry->next;release(m,entry->pattern,0);release(m,entry->dirs,0);release(m,entry,0);}else link=&entry->next;}
+        return 0;
+    }
+    {char *check=temp_copy(m,dirs);if(!check)return -1;count=search_dirs(m,check,&items);if(count<0)return -1;}
+    entry=(VPath *)alloc(m,sizeof(*entry));if(!entry)return -1;entry->pattern=copy(m,pat);entry->dirs=copy(m,dirs);if(m->error)return -1;
+    while(*link)link=&(*link)->next;*link=entry;return 0;
+}
 static int assignment(Make *m,char *s,int command) {
     char *eq=strchr(s,'='),*name,*val;int op='=';
     if(!eq)return 0;
@@ -590,6 +614,7 @@ static int target_assignment_scoped(Make *m,char *target,char *text) {
     if(eq>text&&strchr(":?+",eq[-1]))op=*--eq;
     value=strchr(eq,'=')+1;*eq=0;name=trim(text);value=trim(value);
     if(!*name||strpbrk(name," \t\r\n"))return fail(m,"invalid target variable name",name);
+    if(!strcmp(name,"VPATH")||!strcmp(name,"GPATH"))return fail(m,"target-specific directory search unsupported",name);
     n=words(m,target,&names,0);if(n!=1)return fail(m,"target variables require one target",0);
     {char *percent=strchr(names[0],'%');if(percent&&strchr(percent+1,'%'))return fail(m,"multiple percent signs in variable pattern",names[0]);}
     r=explicit_rule(m,names[0]);if(!r)return -1;
@@ -645,6 +670,7 @@ static int parse_scoped(Make *m,const char *path,int optional,int depth) {
             m->current=0;continue;
         }
         if(!strncmp(s,"undefine",8)&&(!s[8]||isspace((unsigned char)s[8]))) {if(undefine(m,s+8,0))break;m->current=0;continue;}
+        if(!strncmp(s,"vpath",5)&&(!s[5]||isspace((unsigned char)s[5]))&&(*trim(s+5)!='=')&&!(strchr(":?+",*trim(s+5))&&trim(s+5)[0]&&trim(s+5)[1]=='=')) {if(vpath_directive(m,s+5))break;m->current=0;m->multi_rule=0;m->recipe_conflict=0;continue;}
         ar=assignment(m,s,0);if(ar<0)break;if(ar){m->current=0;continue;}
         if(!strncmp(s,"include ",8)||!strncmp(s,"-include ",9)||!strncmp(s,"sinclude ",9)) {
             int opt=*s!='i',n,i;char *expanded=temp_copy(m,""),**args=0;s+=opt?9:8;
@@ -690,6 +716,51 @@ static int isphony(Make *m,const char *name) {
     const char *p=m->phony?m->phony:"";size_t len=strlen(name);
     while(*p){while(isspace((unsigned char)*p))p++;if(!strncmp(p,name,len)&&(!p[len]||isspace((unsigned char)p[len])))return 1;while(*p&&!isspace((unsigned char)*p))p++;}return 0;
 }
+static Rule *find_explicit(Make *m,const char *name) {
+    Rule *r;for(r=m->rules;r;r=r->next)if(!strchr(r->target,'%')&&!strcmp(r->target,name))return r;return 0;
+}
+/* Returned paths are temporary; committed Nodes always own their copy. */
+static char *resolve_file(Make *m,const char *name,struct stat *st) {
+    VPath *v;char *path=0,*list=0,**dirs=0;int pass,n,i;size_t used;const char *stem;size_t length;
+    if(isphony(m,name))return 0;
+    if(!stat(name,st))return temp_copy(m,name);
+    if(errno!=ENOENT&&errno!=ENOTDIR){fail(m,"cannot stat path",name);return 0;}
+    if(name[0]=='/')return 0;
+    for(pass=0;pass<2;pass++) {
+        v=pass?0:m->vpaths;
+        do {
+            if(!pass){if(!v)break;if(!matchword(v->pattern,name,&stem,&length)){v=v->next;continue;}list=temp_copy(m,v->dirs);}
+            else {if(!m->search_path)break;list=temp_copy(m,m->search_path);if(!list)return 0;}
+            if(!list)return 0;dirs=0;n=search_dirs(m,list,&dirs);if(n<0)return 0;
+            for(i=0;i<n;i++) {used=0;if(put(m,path,&used,dirs[i])||put(m,path,&used,"/")||put(m,path,&used,name))return 0;
+                if(!stat(path,st)){if(!S_ISDIR(st->st_mode))return path;}
+                else if(errno!=ENOENT&&errno!=ENOTDIR){fail(m,"cannot stat search path",path);return 0;}
+            }
+            if(!pass)v=v->next;
+        }while(!pass&&v);
+    }return 0;
+}
+typedef struct Probe {const char *name;const struct Probe *parent;} Probe;
+static int available(Make *m,const char *name,const Probe *parent,int depth) {
+    struct stat st;Rule *r;const Probe *p;Probe here;char *deps=0,**items=0,*bar;int n,i,ok=1;size_t mark=m->serial;
+    if(depth>DEPTH)return 0;
+    for(p=parent;p;p=p->parent)if(!strcmp(p->name,name))return 0;
+    if(resolve_file(m,name,&st)){scope_end(m,mark,0);return 1;}
+    if(m->error){scope_end(m,mark,0);return 0;}
+    if(isphony(m,name)){scope_end(m,mark,0);return 1;}
+    r=find_explicit(m,name);if(!r||(!r->recipes&&!r->normal_raw)){scope_end(m,mark,0);return 0;}
+    here.name=name;here.parent=parent;deps=temp_copy(m,r->deps?r->deps:"");if(!deps){scope_end(m,mark,0);return 0;}
+    bar=separator(deps,'|');if(bar)*bar=' ';n=words(m,deps,&items,0);if(n<0)ok=0;
+    for(i=0;i<n&&ok;i++)if(!available(m,items[i],&here,depth+1))ok=0;
+    scope_end(m,mark,0);return ok;
+}
+static int candidate_available(Make *m,char *deps) {
+    char *text=temp_copy(m,deps),*bar;char **items=0;int n,i;
+    if(!text)return 0;bar=separator(text,'|');if(bar)*bar=' ';n=words(m,text,&items,0);if(n<0)return 0;
+    for(i=0;i<n;i++)if(!available(m,items[i],0,0))return 0;return 1;
+}
+static Node *find_node(Make *m,const char *name) {Node *n;for(n=m->nodes;n;n=n->next)if(!strcmp(n->name,name))return n;return 0;}
+static const char *node_path(Make *m,const char *name) {Node *n=find_node(m,name);return n&&n->resolved?n->resolved:name;}
 static int pattern(Make *m,const char *pat,const char *target,char **stemp) {
     const char *p=strchr(pat,'%');size_t pre,post,n;if(!p)return 0;pre=(size_t)(p-pat);post=strlen(p+1);n=strlen(target);
     if(n<pre+post||strncmp(pat,target,pre)||strcmp(p+1,target+n-post))return 0;
@@ -769,7 +840,7 @@ static void delete_failed_target_scoped(Make *m,const char *name,int had_before,
     if(remove(name))fprintf(stderr,"xhccm make: cannot delete failed target %s: %s\n",name,strerror(errno));
     else fprintf(stderr,"xhccm make: deleted failed target: %s\n",name);
 }
-typedef struct Frame {char *deps,*all,*stem;char **dv;Rule combined;char *newer,*order,*plus;size_t list_bytes,plus_bytes;} Frame;
+typedef struct Frame {char *deps,*all,*stem,*raw;char **dv;Rule combined;char *newer,*order,*plus;} Frame;
 static void release_frame(Make *m,Frame *frame) {
     if(!frame)return;
     release(m,frame->newer,0);release(m,frame->order,0);release(m,frame->plus,0);
@@ -790,40 +861,43 @@ static int build_impl_scoped(Make *m,const char *name,int depth) {
     node=(Node *)alloc(m,sizeof(*node));if(!node)return -1;node->name=copy(m,name);if(!node->name)return -1;node->next=m->nodes;m->nodes=node;node->state=1;
     frame=(Frame *)alloc(m,sizeof(*frame));if(!frame)goto bad;frame->deps=temp_copy(m,"");frame->all=temp_copy(m,"");frame->stem=temp_copy(m,"");if(m->error)goto bad;
     deps=frame->deps;all=frame->all;stem=frame->stem;dv=frame->dv;
-    for(r=m->rules;r;r=r->next)if(!strcmp(r->target,name)){chosen=r;break;}
-    if(!chosen||!chosen->recipes)for(r=m->rules;r;r=r->next)if(r->recipes&&pattern(m,r->target,name,&stem)) {
-        if(chosen) {
-            Rule *combined=&frame->combined;char *expanded=temp_copy(m,"");
-            if(!expanded)goto bad;if(substitute(m,r->deps,stem,expanded)){release(m,expanded,TEXT_LIMIT);goto bad;}
-            if(merge_dependencies(m,combined,expanded)||merge_dependencies(m,combined,chosen->deps)){release(m,expanded,TEXT_LIMIT);goto bad;}
-            if(combined->normal_raw)release(m,combined->normal_raw,strlen(combined->normal_raw)+1);combined->normal_raw=0;
-            if(substitute(m,r->normal_raw?r->normal_raw:r->deps,stem,expanded)||append_raw(m,combined,expanded)||append_raw(m,combined,chosen->normal_raw?chosen->normal_raw:chosen->deps)){release(m,expanded,TEXT_LIMIT);goto bad;}
-            release(m,expanded,TEXT_LIMIT);combined->target=(char *)name;combined->recipes=r->recipes;chosen=combined;
-        }else chosen=r;break;
+    phony=isphony(m,name);
+    {char *found=resolve_file(m,name,&st);present=found!=0;if(found){node->resolved=copy(m,found);if(!node->resolved)goto bad;}if(m->error)goto bad;}
+    dirty=m->force||!present||phony;
+    chosen=find_explicit(m,name);
+    if((!chosen||!chosen->recipes)&&!phony)for(r=m->rules;r;r=r->next)if(r->recipes&&pattern(m,r->target,name,&stem)) {
+        size_t mark=m->serial;char *evaluated=temp_copy(m,"");
+        if(substitute(m,r->deps,stem,evaluated))goto bad;
+        if(!candidate_available(m,evaluated)){scope_end(m,mark,0);if(m->error)goto bad;continue;}
+        scope_end(m,mark,evaluated);
+        {Rule *combined=&frame->combined;char *raw=temp_copy(m,"");
+            if(merge_dependencies(m,combined,evaluated))goto bad;
+            if(chosen&&merge_dependencies(m,combined,chosen->deps))goto bad;
+            if(combined->normal_raw)release(m,combined->normal_raw,0);combined->normal_raw=0;
+            /* Prerequisites were expanded while parsing, including side effects. */
+            if(substitute(m,r->normal_raw?r->normal_raw:r->deps,stem,raw)||append_raw(m,combined,raw))goto bad;
+            if(chosen&&append_raw(m,combined,chosen->normal_raw?chosen->normal_raw:chosen->deps))goto bad;
+            combined->target=(char *)name;combined->recipes=r->recipes;chosen=combined;
+        }break;
     }
-    if(!chosen&&strlen(name)>2&&!strcmp(name+strlen(name)-2,".o"))
-        for(r=m->rules;r;r=r->next)if(!strcmp(r->target,".c.o")) {
-            size_t len=strlen(name);chosen=r;if(reserve(m,&stem,len))goto bad;memcpy(stem,name,len-2);stem[len-2]=0;break;
-        }
-    present=exists(name,&st);phony=isphony(m,name);dirty=m->force||!present||phony;
-    if(chosen) {
-        if(!strcmp(chosen->target,".c.o")){size_t n=0;deps[0]=0;if(put(m,deps,&n,"\"")||put(m,deps,&n,stem)||put(m,deps,&n,".c\""))goto bad;}
-        else if(substitute(m,chosen->deps,stem,deps))goto bad;
-    }
+    if(m->error)goto bad;
+    if(chosen) {if(chosen==&frame->combined||!strchr(chosen->target,'%'))deps=temp_copy(m,chosen->deps);else if(substitute(m,chosen->deps,stem,deps))goto bad;if(!deps)goto bad;}
     else {
         size_t len=strlen(name);deps[0]=0;
-        if(len>2&&!strcmp(name+len-2,".o")) {if(reserve(m,&stem,len))goto bad;memcpy(stem,name,len-2);stem[len-2]=0;if(len+3>=TEXT_LIMIT){fail(m,"target path too long",name);goto bad;}if(reserve(m,&deps,len+2))goto bad;deps[0]='"';memcpy(deps+1,name,len-1);deps[len]='c';deps[len+1]='"';deps[len+2]=0;}
-        else if(!present&&!phony){fail(m,"no rule to make target",name);goto bad;}
+        if(!phony&&len>2&&!strcmp(name+len-2,".o")) {
+            char *source=temp_copy(m,name);if(!source)goto bad;source[len-1]='c';
+            if(available(m,source,0,0)) {
+                size_t n=0;if(reserve(m,&stem,len))goto bad;memcpy(stem,name,len-2);stem[len-2]=0;
+                if(put(m,deps,&n,"\"")||put(m,deps,&n,source)||put(m,deps,&n,"\""))goto bad;
+                for(r=m->rules;r;r=r->next)if(!strcmp(r->target,".c.o")){chosen=r;break;}
+            }else if(m->error)goto bad;
+        }
+        if(!*deps&&!present&&!phony){fail(m,"no rule to make target",name);goto bad;}
     }
-    {char *raw=temp_copy(m,""),**items=0;const char *source=chosen&&chosen->normal_raw?chosen->normal_raw:deps;int count,j;size_t z=0;
-     if(substitute(m,source,stem,raw))goto bad;frame->plus_bytes=strlen(raw)+1;frame->plus=(char *)alloc(m,frame->plus_bytes);if(!frame->plus)goto bad;
-     {char *bar=separator(raw,'|');if(bar)*bar=0;}count=words(m,raw,&items,0);if(count<0)goto bad;
-     all[0]=0;for(j=0;j<count;j++){int k;if(z&&put(m,frame->plus,&z," "))goto bad;if(put(m,frame->plus,&z,items[j]))goto bad;
-       for(k=0;k<j;k++)if(!strcmp(items[k],items[j]))break;
-       if(k==j){if(used&&put(m,all,&used," "))goto bad;if(put(m,all,&used,items[j]))goto bad;}}}
-    frame->list_bytes=strlen(deps)+1;
-    frame->newer=(char *)alloc(m,frame->list_bytes);frame->order=(char *)alloc(m,frame->list_bytes);
-    if(!frame->newer||!frame->order)goto bad;
+    {const char *source=chosen&&strcmp(chosen->target,".c.o")&&chosen->normal_raw?chosen->normal_raw:deps;
+     frame->raw=temp_copy(m,source);if(!frame->raw)goto bad;}
+    frame->plus=temp_copy(m,"");frame->newer=temp_copy(m,"");frame->order=temp_copy(m,"");
+    if(m->error)goto bad;
     /* Separate order-only dependencies before tokenization; accept a | with
      * or without adjacent whitespace. Quoted path separators remain literal. */
     {char *p=deps,*bar=0;int quote=0;
@@ -833,26 +907,30 @@ static int build_impl_scoped(Make *m,const char *name,int depth) {
        more=words(m,bar+1,&ov,0);if(more<0)goto bad;if(dn+more>WORD_LIMIT){fail(m,"too many prerequisites",0);goto bad;}for(j=0;j<more;j++)if(word_push(m,&dv,dn+j,ov[j]))goto bad;dn+=more;
      }else {dn=words(m,deps,&dv,0);normal=dn;}}
     if(dn<0)goto bad;
-    /* An existing file without an explicit rule is a leaf when no implicit
-     * source exists. Preserve implicit rebuilds when the source is present. */
-    if(!chosen&&present&&dn&&!exists(dv[0],&depst)) {
-        node->state=2;release_frame(m,frame);return 0;
-    }
     for(i=0;i<dn;i++) {
         int j,updated=0;if(build(m,dv[i],depth+1)){node->failed=1;if(!m->keep)goto bad;continue;}
         if(i>=normal){for(j=normal;j<i;j++)if(!strcmp(dv[j],dv[i]))break;
-            if(j==i){if(order_used&&put(m,frame->order,&order_used," "))goto bad;if(put(m,frame->order,&order_used,dv[i]))goto bad;}continue;}
-        if(!exists(dv[i],&depst)||!present||depst.st_mtime>st.st_mtime||isphony(m,dv[i]))updated=1;
+            if(j==i){if(order_used&&put(m,frame->order,&order_used," "))goto bad;if(put(m,frame->order,&order_used,node_path(m,dv[i])))goto bad;}continue;}
+        if(!exists(node_path(m,dv[i]),&depst)||!present||depst.st_mtime>st.st_mtime||isphony(m,dv[i]))updated=1;
         for(depnode=m->nodes;depnode;depnode=depnode->next)if(!strcmp(depnode->name,dv[i])){if(depnode->changed)updated=1;break;}
         if(updated)dirty=1;
         for(j=0;j<i;j++)if(!strcmp(dv[j],dv[i]))break;
-        if(j==i){if(updated){if(newer_used&&put(m,frame->newer,&newer_used," "))goto bad;if(put(m,frame->newer,&newer_used,dv[i]))goto bad;}}
+        if(j==i){if(updated){if(newer_used&&put(m,frame->newer,&newer_used," "))goto bad;if(put(m,frame->newer,&newer_used,node_path(m,dv[i])))goto bad;}}
     }
     for(node=m->nodes;node;node=node->next)if(!strcmp(node->name,name))break;
     if(node->failed)goto bad;
+    {char **items=0,*bar=separator(frame->raw,'|');int count,j,k;size_t z=0;
+        if(bar)*bar=0;count=words(m,frame->raw,&items,0);if(count<0)goto bad;
+        for(j=0;j<count;j++) {const char *path=node_path(m,items[j]);
+            if(z&&put(m,frame->plus,&z," "))goto bad;if(put(m,frame->plus,&z,path))goto bad;
+            for(k=0;k<j;k++)if(!strcmp(node_path(m,items[k]),path))break;
+            if(k==j){if(used&&put(m,all,&used," "))goto bad;if(put(m,all,&used,path))goto bad;}
+        }
+    }
     if(dirty) {
         Auto a;struct stat before;int had_before;
-        a.target=name;a.first=normal?dv[0]:"";a.all=all;a.stem=stem;a.newer=frame->newer;a.order=frame->order;a.plus=frame->plus;
+        if((chosen&&chosen->recipes)||(!chosen&&dn)){release(m,node->resolved,0);node->resolved=0;}
+        a.target=name;a.first=normal?node_path(m,dv[0]):"";a.all=all;a.stem=stem;a.newer=frame->newer;a.order=frame->order;a.plus=frame->plus;
 #ifdef _WIN32
         had_before=stat(name,&before)==0;
 #else
@@ -924,6 +1002,11 @@ int xh_make_main(int argc,char **argv) {
         else if(nt<WORD_LIMIT){if(word_push(&m,&targets,nt,arg))break;nt++;}else {fail(&m,"too many targets",0);break;}
     }
     if(!m.error&&parse(&m,file,0,0)==0) {
+        {Var *g=variable(&m,"GPATH"),*v=variable(&m,"VPATH");char *value=temp_copy(&m,"");
+         if(g&&*g->value)fail(&m,"GPATH unsupported",0);
+         /* GNU constructs the global search list after reading makefiles;
+          * target-specific variables must not change it during traversal. */
+         if(v&&!m.error){if(v->simple)m.search_path=copy(&m,v->value);else if(!expand(&m,v->value,0,value,0))m.search_path=copy(&m,value);}}
         if(!nt){
             Var *goal=variable(&m,".DEFAULT_GOAL");char *expanded=temp_copy(&m,""),**goals=0;int count=0;
             if(goal&&*goal->value){if(!expand(&m,goal->value,0,expanded,0)){count=words(&m,expanded,&goals,0);if(count!=1)fail(&m,".DEFAULT_GOAL must name one target",0);else {if(!word_push(&m,&targets,nt,copy(&m,goals[0])))nt++;}}}

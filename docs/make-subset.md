@@ -219,14 +219,17 @@ targets, double-colon/static pattern rules, inline recipes,
 secondary expansion, implicit wildcard expansion outside the function,
 parallel jobs, recursive make, shell
 scripts, and arbitrary external linker commands are outside this subset. Unsupported statements fail.
-Pattern rules retain first-match selection without GNU implicit-rule
-search/backtracking; duplicate pattern rules are not merged.
+Pattern rules select the first declared matching recipe whose prerequisites are available as existing local/search-path files, phony nodes or a finite exact explicit-rule graph. Unavailable candidates are skipped without executing them. This is not GNU's complete chained implicit-rule search/backtracking; duplicate pattern rules remain separate candidates.
+
+`vpath PATTERN DIRECTORIES` appends an ordered selective search entry; `vpath PATTERN` clears matching entries and bare `vpath` clears all selective entries, independently of global `VPATH`. Directories use colon or whitespace separators. Local files take priority, then matching selective entries, then global VPATH. Selective directories expand immediately; global VPATH is expanded once after parsing in the global variable context and stored separately from later recipe variable contexts. Simple-variable literal dollars are preserved. Quoted/escaped search directories and nonempty GPATH are rejected in this subset; direct prerequisite paths with spaces remain supported. Target/pattern-specific VPATH or GPATH assignments are explicitly unsupported.
+
+Node identity remains the logical target name. Resolved dependency paths feed timestamps, compiler arguments and automatic lists. A target found through search retains its found path while up to date; an actual recipe rebuild drops that path and writes the logical local target. Phony targets bypass file search. This does not provide canonical-file alias merging between distinct logical node names. Search and candidate temporaries share the make request-memory budget and are reclaimed after use.
 
 Make state uses dynamically allocated, tracked storage: general builds allow 2 MiB requested memory, compact 64 KiB and large 4 MiB (`XH_MAKE_MEMORY`). Persistent graph allocations and temporary text, word vectors and traversal frames share this budget. Temporaries are tagged and reclaimed at their expansion/traversal scope; this does not free persistent variables or rules inserted during that scope. Buffer growth and argument vectors are dynamic, not enlarged recursive stack arrays.
 
 Expanded values are limited to 262144 bytes (NUL is additional), word lists to 8192 entries, expansion call depth to 32, includes to eight levels, and dependency traversal to 32 levels. Depth measures implementation expansion calls, not a promise of 32 arbitrarily nested GNU functions. Limits and request-memory failures diagnose rather than truncate; the memory cap can reject an operation before a per-value/count cap. Paths retain a 2048-byte bound and at most 128 matching variable patterns are applied to one target. All make allocations are freed on exit and the entry restores its original current directory. Compiler static storage and temporary heaps coexist with make state inside the same application memory; the driver manages their lifetimes separately.
 
-The real minimal MicroPython Makefile now parses beyond its 140-object, 5132-byte dependency declaration. Its next observed blocker is `vpath` in `py/mkrules.mk`; no claim of complete graph traversal, recipe execution or firmware build follows from that dry-run.
+The real minimal MicroPython Makefile now parses beyond its 140-object, 5132-byte dependency declaration. With vpath and available-source selection implemented, its next observed blocker is `define compile_c` at `py/mkrules.mk:99`; no claim of complete graph traversal, recipe execution or firmware build follows from that dry-run.
 
 Run `tests/test_make.py` after building `xhccm.wasm`. It defaults to Wasmtime and
 `build/wasm/xhccm.wasm`; `XHCCM_COMMAND` accepts a JSON command array for
