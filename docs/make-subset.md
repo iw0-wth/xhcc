@@ -66,6 +66,9 @@ Supported syntax and behavior:
   target bindings apply after these, and ordinary inherited parent bindings
   are replaced by matching patterns. The integration tests exercise both
   directory-selected compiler architectures and restoration outside that scope.
+- `define NAME` / `endef` store bounded multiline recursive variables. Define names expand immediately; bodies preserve tabs, blank lines, comments and literal text, with GNU-style define continuation folding and one final newline removed. Bare nested `define` directives balance closing `endef`; `override define` inside a body remains literal text. Inactive conditional bodies are consumed without evaluating them. `=`, `:=`, `+=`, `?=` and top-level `override define` use the existing variable priority rules; simple define bodies evaluate at definition time even when a command variable prevents assignment. Other operators, missing/stray terminators and excessive nesting diagnose.
+- `call` invokes user-defined variables with at most 64 positional arguments. The name and arguments expand once before bindings are installed; argument spaces and empty comma fields are retained. `$(0)` is the function name; positional bindings have automatic origin and are restored on success or failure. A nested call masks inherited positions through the outer call's highest argument count; otherwise unbound global numeric variables remain visible. Calls to builtin function names are explicitly unsupported. Macro recursion shares the expansion-call-depth and make memory limits.
+- Multiline recipe expansion dispatches each resulting command separately, preserving outer quiet/ignore prefixes and each line's own prefixes. Expansion occurs once; embedded literal dollars are not rescanned. Comment lines do not execute tools. Recursive recipe `+`, shell operators, pipes and redirection remain unsupported rather than being ignored. This supports actual multi-command C compilation macros without spawning a shell.
 - Nested references and text functions `strip`, `addprefix`, `addsuffix`,
   `notdir`, `basename`, `subst`, `filter`, `filter-out`, `sort`, and `patsubst`.
   Function arguments can contain nested variable references/functions. `filter`
@@ -212,7 +215,7 @@ operators (`;`, `&`, `|`, `<`, `>`, backticks) are explicitly rejected, includin
 inside quotes. Literal dollars can be printed with `$$`; command substitution
 is unsupported. An ignored command failure is reported, not silently swallowed.
 
-This does **not** implement full GNU make: functions beyond the twenty-seven listed,
+This does **not** implement full GNU make: functions beyond the listed text functions and user-macro `call`,
 conditionals beyond the listed forms, multiple-target variable declarations,
 export/environment variable import, grouped targets (`&:`), multiple pattern
 targets, double-colon/static pattern rules, inline recipes,
@@ -229,7 +232,7 @@ Make state uses dynamically allocated, tracked storage: general builds allow 2 M
 
 Expanded values are limited to 262144 bytes (NUL is additional), word lists to 8192 entries, expansion call depth to 32, includes to eight levels, and dependency traversal to 32 levels. Depth measures implementation expansion calls, not a promise of 32 arbitrarily nested GNU functions. Limits and request-memory failures diagnose rather than truncate; the memory cap can reject an operation before a per-value/count cap. Paths retain a 2048-byte bound and at most 128 matching variable patterns are applied to one target. All make allocations are freed on exit and the entry restores its original current directory. Compiler static storage and temporary heaps coexist with make state inside the same application memory; the driver manages their lifetimes separately.
 
-The real minimal MicroPython Makefile now parses beyond its 140-object, 5132-byte dependency declaration. With vpath and available-source selection implemented, its next observed blocker is `define compile_c` at `py/mkrules.mk:99`; no claim of complete graph traversal, recipe execution or firmware build follows from that dry-run.
+The real minimal MicroPython Makefile now parses beyond its 140-object, 5132-byte dependency declaration. With vpath, define/endef and call implemented, the next observed blocker is the pipe-based qstr generation recipe at `py/py.mk:275`. The current dry-run prints then validates command syntax and rejects its shell operator; printed Python/compiler commands were not executed. This proves progress into generated-header dependency traversal, not complete object traversal or a firmware build.
 
 Run `tests/test_make.py` after building `xhccm.wasm`. It defaults to Wasmtime and
 `build/wasm/xhccm.wasm`; `XHCCM_COMMAND` accepts a JSON command array for

@@ -30,7 +30,7 @@ arkcc 有 legacy 内置链接器；xhcc/xhccm 保留私有对象链接、部分�
 | P0 最高优先 | [第三方架构级引擎](third-party-engine-v1-plan.md) | 完成独立引擎合同、中立函数 IR、通用对象出口及受限引擎程序执行。最终以同一宿主 Wasm 仅增加外部包支持新 ISA 子集验收；源码 SDK 与配置模板均不能替代此条件 |
 | P1 | [PC make＋xhcc 工程回归](micropython-mcu-build-plan.md) | 新引擎通路接入后重新验证全对象、ELF/BIN、增量和 REPL。原仓库只读，实际操作仅在 SD 完整副本 |
 | 暂停精细优化 | 编译任务 RAM | 已完成多项生命周期优化并以 4 MiB arena／7 MiB linear 跑通固定 MicroPython profile；不代表总任务 5～6 MiB。用户要求暂停继续压缩，改用[通用预算档位](general-project-budgets.md)：general32 MiB，compact4 MiB，large64 MiB；估算和实测分列 |
-| 当前推进 | xhccm 完整编译 MicroPython | 动态长列表及 vpath/可用隐式候选已通过生产测试；原 Makefile 首阻塞推进到 mkrules.mk:99 的 define compile_c。接着补 define/call、受检生成资源和配方，最终全固件与增量验收 |
+| 当前推进 | xhccm 完整编译 MicroPython | 动态长列表、vpath/可用隐式候选、define/endef 与 call 已通过生产测试；原 Makefile 已进入生成头依赖，首阻塞推进到 py.mk:275 qstr 管道配方。接着明确 dry-run 合同、受检生成资源与编译配方，最终全固件与增量验收 |
 | 已验证，持续维护 | 原子输出、make 重复依赖和 RV32 系统指令外置 | 本批故障注入、GNU 行为对照、规则变体同 SHA 执行、完整回归及 SD 测试均通过；不代表完整 GNU make 或完整目标 ISA |
 | 已实现首版，继续扩展 | [ARM/RV32 共享标准 ELF 链接器](elf-linker-first-stage.md) | 显式对象、符号解析、受检脚本布局、ARM REL/RV32 RELA、ET_EXEC/binary 已接入；后续扩展目标/重定位/归档/运行库及脚本语法，各项单独验收 |
 | P1 | [未来 wasm 后端自举条件](wasm-bootstrap-plan.md) | 双 Python/无 Python 构建入口可用；补 wasm 输出引擎、WASI ABI、模块链接、编译自身源码所需语言/头文件与容量；目前不能自举 |

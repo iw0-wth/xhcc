@@ -25,6 +25,8 @@
 #define WORD_LIMIT 8192
 #define PATTERN_LIMIT 128
 #define DEPTH 32
+/* Actual positional arguments, excluding the function name $(0). */
+#define XH_MAKE_CALL_ARGS 64
 
 typedef struct Mem { struct Mem *next; size_t size, serial; int temporary; } Mem;
 typedef struct Var { struct Var *next; char *name,*value; int simple,command,is_default,local,overridden; } Var;
@@ -35,7 +37,7 @@ typedef struct Node { struct Node *next; char *name,*resolved; int state,failed,
 typedef struct VPath {struct VPath *next;char *pattern,*dirs;} VPath;
 typedef struct Make {
     Mem *mem; size_t used, serial; Var *vars; Rule *rules,*last,*current;
-    Node *nodes; VPath *vpaths; char *search_path; char *first,*phony,*precious; int error,dry,force,silent,keep,recipe_conflict,multi_rule,delete_on_error,command_failed;
+    Node *nodes; VPath *vpaths; char *search_path; char *first,*phony,*precious; int error,dry,force,silent,keep,recipe_conflict,multi_rule,delete_on_error,command_failed,call_args;
 } Make;
 typedef struct Auto { const char *target,*first,*all,*stem,*newer,*order,*plus; } Auto;
 static int fail(Make *m,const char *what,const char *detail) {
@@ -137,6 +139,7 @@ static char *separator(char *s,char wanted) {
     char close[16];int level=0;
     for(;*s;s++) {
         if(*s=='$'&&(s[1]=='('||s[1]=='{')) {if(level==16)return 0;close[level++]=s[1]=='('?')':'}';s++;}
+        else if(*s=='('){if(level==16)return 0;close[level++]=')';}
         else if(level&&*s==close[level-1])level--;
         else if(!level&&*s==wanted)return s;
     }return 0;
@@ -236,6 +239,41 @@ static int absolute_path_impl(Make *m,const char *path,char **outp,char **scratc
     for(i=0;i<count;i++){if(i&&put(m,(*outp),&used,"/"))return -1;if(put(m,(*outp),&used,parts[i]))return -1;}return 0;
 }
 #undef scratch
+/* Builtin names take precedence in GNU call. This subset rejects them explicitly. */
+static int builtin_name(const char *name) {
+    const char *names[]={"strip","addprefix","addsuffix","notdir","basename","subst","filter","filter-out","sort","patsubst","wildcard","origin","error","warning","dir","suffix","word","words","if","foreach","findstring","join","value","flavor","lastword","abspath","info","call","shell","eval","file","wordlist","firstword","realpath","and","or","intcmp","let"};
+    size_t i;for(i=0;i<sizeof(names)/sizeof(names[0]);i++)if(!strcmp(name,names[i]))return 1;return 0;
+}
+static int call_value(Make *m,char *raw,const Auto *a,char **outp,int depth) {
+    char **parts,**values,*comma,*name;
+    Var *locals=0,*saved=m->vars,*v;int count=0,i,slots,previous=m->call_args,rc=-1;
+    if(depth>=DEPTH)return fail(m,"recursive variable expansion",raw);
+    parts=(char **)temporary(m,2*(XH_MAKE_CALL_ARGS+1)*sizeof(char *));if(!parts)return -1;
+    values=parts+XH_MAKE_CALL_ARGS+1;parts[0]=raw;
+    while((comma=separator(parts[count],','))!=0) {
+        if(count==XH_MAKE_CALL_ARGS)return fail(m,"call argument limit (64 arguments)",0);
+        *comma=0;parts[++count]=comma+1;
+    }
+    /* Eager expansion happens before installing any of this call's bindings. */
+    for(i=0;i<=count;i++){values[i]=temp_copy(m,"");if(!values[i]||expand(m,parts[i],a,values[i],depth+1))goto done;}
+    name=trim(values[0]);
+    if(builtin_name(name)){fail(m,"builtin call target unsupported",name);goto done;}
+    slots=count>previous?count:previous;
+    locals=(Var *)temporary(m,(slots+1)*sizeof(*locals));if(!locals)goto done;
+    for(i=0;i<=slots;i++) {
+        char number[16];snprintf(number,sizeof(number),"%d",i);
+        locals[i].name=temp_copy(m,number);if(!locals[i].name)goto done;
+        locals[i].value=i==0?name:i<=count?values[i]:"";
+        locals[i].simple=1;locals[i].local=1;locals[i].next=m->vars;m->vars=&locals[i];
+    }
+    m->call_args=slots;v=variable(m,name);
+    (*outp)[0]=0;
+    if(!v)rc=0;
+    else if(v->simple){size_t used=0;rc=put(m,(*outp),&used,v->value);}
+    else rc=expand(m,v->value,a,(*outp),depth+1);
+done:
+    m->vars=saved;m->call_args=previous;return rc? -1:1;
+}
 static int function_inner_impl(Make *m,char *expr,const Auto *a,char **outp,int depth,char *values[3]) {
     char *rest=expr,*raw[3],*p;int argc=1,i,kind;size_t used=0;
     while(*rest&&!isspace((unsigned char)*rest))rest++;
@@ -254,7 +292,9 @@ static int function_inner_impl(Make *m,char *expr,const Auto *a,char **outp,int 
     else if(!strcmp(expr,"value"))kind=23;else if(!strcmp(expr,"flavor"))kind=24;
     else if(!strcmp(expr,"lastword"))kind=25;else if(!strcmp(expr,"abspath"))kind=26;
     else if(!strcmp(expr,"info"))kind=27;
+    else if(!strcmp(expr,"call"))kind=28;
     else return fail(m,"unsupported make function",expr);
+    if(!strcmp(expr,"call"))return call_value(m,rest,a,outp,depth);
     raw[0]=rest;
     if(kind==2||kind==3||kind==6||kind==7||kind==8||kind==10||kind==17||(kind>=19&&kind<=22)) {
         int required=kind==6||kind==10||kind==20?3:2;
@@ -376,6 +416,7 @@ static int expand_impl(Make *m,const char *s,const Auto *a,char **outp,int depth
             if(!name||!nested)return -1;close[0]=*s++=='('?')':'}';
             while(*s&&level) {
                 if(*s==close[level-1]){level--;if(!level){s++;break;}}
+                else if(*s=='('&&close[level-1]==')') {if(level==16)return fail(m,"variable nesting limit",0);close[level++]=')';}
                 else if(*s=='$'&&(s[1]=='('||s[1]=='{')) {
                     if(level==16)return fail(m,"variable nesting limit",0);
                     if(k+2>=TEXT_LIMIT+1)return fail(m,"variable expression too long",0);
@@ -408,7 +449,7 @@ static int expand_impl(Make *m,const char *s,const Auto *a,char **outp,int depth
             case '?':value=a?a->newer:"";break;case '|':value=a?a->order:"";break;
             case '+':value=a?a->plus:"";break;
             case 0:return fail(m,"trailing dollar",0);
-            default:v=variable(m,name);if(v) {char *nested=temp_copy(m,"");if(expand(m,v->value,a,nested,depth+1))return -1;if(put(m,(*outp),&n,nested))return -1;}s++;continue;
+            default:v=variable(m,name);if(v) {char *nested=temp_copy(m,"");if(v->simple){if(put(m,(*outp),&n,v->value))return -1;}else {if(expand(m,v->value,a,nested,depth+1))return -1;if(put(m,(*outp),&n,nested))return -1;}}s++;continue;
             }
             s++;if(put(m,(*outp),&n,value))return -1;
         }
@@ -494,13 +535,60 @@ static int undefine_scoped(Make *m,char *name,int forced) {
     if(!v||(!forced&&(v->command||v->overridden)))return 0;
     *link=v->next;release(m,v->name,strlen(v->name)+1);release(m,v->value,strlen(v->value)+1);release(m,v,sizeof(*v));return 0;
 }
-static int readline(Make *m,char **line,FILE *f,int *line_no) {
-    size_t n=0;int c,any=0;if(reserve(m,line,0))return 0;(*line)[0]=0;
+static int readline_mode(Make *m,char **line,FILE *f,int *line_no,int defining) {
+    size_t n=0;int c,any=0,fold=0;if(reserve(m,line,0))return 0;(*line)[0]=0;
     while((c=fgetc(f))!=EOF){char one[2]={(char)c,0};any=1;
         if(c=='\n'){(*line_no)++;if(n&&(*line)[n-1]=='\r')(*line)[--n]=0;
-            if(n&&(*line)[n-1]=='\\'){(*line)[n-1]=' ';continue;}break;}
+            if(n&&(*line)[n-1]=='\\'){
+                if(defining){size_t slashes=0;while(slashes<n&&(*line)[n-slashes-1]=='\\')slashes++;
+                    if(!(slashes&1))break;
+                    n-=slashes;if(slashes==1)while(n&&((*line)[n-1]==' '||(*line)[n-1]=='\t'))n--;
+                    n+=slashes/2;(*line)[n]=0;one[0]=' ';if(put(m,*line,&n,one))return 0;fold=1;}
+                else (*line)[n-1]=' ';continue;}break;}
+        if(defining&&fold&&(c==' '||c=='\t'))continue;fold=0;
         if(put(m,*line,&n,one))return 0;
     }return any;
+}
+static int readline(Make *m,char **line,FILE *f,int *line_no) {return readline_mode(m,line,f,line_no,0);}
+static int directive(const char *s,const char *name) {
+    size_t n=strlen(name);return !strncmp(s,name,n)&&(!s[n]||isspace((unsigned char)s[n]));
+}
+/* Body input is deliberately not trimmed or comment-stripped. Nested defines
+ * remain literal text for a possible future eval implementation. */
+static int define_body(Make *m,FILE *f,int *line_no,char *header,int active,int forced) {
+    char *body=temp_copy(m,""),*line=temp_copy(m,""),*name=temp_copy(m,""),*eq;
+    size_t used=0;int nesting=1,op='=';
+    if(!body||!line||!name)return -1;
+    header=trim(header);eq=active?separator(header,'='):0;
+    if(active&&eq){char *end=eq;if(end>header&&strchr(":+?",end[-1]))op=*--end;*end=0;
+        if(*trim(eq+1))return fail(m,"unsupported define operator suffix",eq+1);}
+    else if(active&&strpbrk(header,":+?!"))return fail(m,"unsupported define operator",header);
+    if(active&&strpbrk(header,"=:!+?"))return fail(m,"unsupported define operator",header);
+    if(active&&expand(m,trim(header),0,name,0))return -1;
+    while(readline_mode(m,&line,f,line_no,1)) {
+        char *start=line;while(*start==' ')start++;
+        if(*start!='\t') {
+            if(directive(start,"define")) {
+                if(++nesting>DEPTH)return fail(m,"define nesting limit (32)",0);
+            } else if(directive(start,"endef")) {
+                if(!--nesting) {
+                    if(*trim(start+5)&&*trim(start+5)!='#')return fail(m,"unexpected endef suffix",start+5);
+                    if(used)body[--used]=0;
+                    if(!active)return 0;
+                    if(op==':') {
+                        char *value=temp_copy(m,"");Var *v;int blocked;
+                        if(!value||expand(m,body,0,value,0))return -1;
+                        v=variable(m,trim(name));blocked=v&&!forced&&(v->overridden||v->command);
+                        if(setvar(m,trim(name),value,'=',forced?2:0))return -1;
+                        if(!blocked){v=variable(m,trim(name));if(v)v->simple=1;}return 0;
+                    }
+                    return setvar(m,trim(name),body,op,forced?2:0);
+                }
+            }
+        }
+        if(put(m,body,&used,line)||put(m,body,&used,"\n"))return -1;
+    }
+    return m->error?-1:fail(m,"missing endef",header);
 }
 typedef struct Condition {int parent,match,had_else;} Condition;
 static int condition_scoped(Make *m,char *s,Condition *stack,int *count,int *active);
@@ -660,6 +748,10 @@ static int parse_scoped(Make *m,const char *path,int optional,int depth) {
         }
         { char *p=line;int escaped=0;while(*p){if(*p=='#'&&!escaped){*p=0;break;}escaped=*p=='\\'&&!escaped;p++;} }
         s=trim(line);if(!*s)continue;
+        {char *head=s;int forced=0;
+         if(directive(head,"override")){head=trim(head+8);forced=1;}
+         if(directive(head,"define")){if(define_body(m,f,&line_no,head+6,active,forced))break;m->current=0;continue;}
+         if(directive(head,"endef")){fail(m,"stray endef",path);break;}}
         ar=condition(m,s,conditions,&ncond,&active);if(ar<0)break;if(ar)continue;
         if(!active)continue;
         if(*s=='$'&&!separator(s,':')&&!separator(s,'=')){char *expanded=temp_copy(m,"");if(expand(m,s,0,expanded,0))break;if(!*trim(expanded))continue;fail(m,"unsupported expanded makefile statement",expanded);break;}
@@ -784,11 +876,13 @@ static int mkdir_p(char *s) {
 }
 static int execute_scoped(Make *m,const char *text,const Auto *a);
 static int execute(Make *m,const char *text,const Auto *a) {size_t mark=m->serial;int rc=execute_scoped(m,text,a);scope_end(m,mark,0);return rc;}
-static int execute_scoped(Make *m,const char *text,const Auto *a) {
-    char *expanded=temp_copy(m,""),**args=0,*s;int n,quiet=0,ignore=0,rc=0,i;
-    s=(char *)text;while(*s=='@'||*s=='-'){if(*s=='@')quiet=1;else ignore=1;s++;}
-    if(expand(m,s,a,expanded,0))return -1;
+static int execute_line(Make *m,char *expanded,int quiet,int ignore) {
+    char **args=0;int n,rc=0,i;
+    while(isspace((unsigned char)*expanded))expanded++;
+    while(*expanded=='@'||*expanded=='-'||*expanded=='+'){if(*expanded=='@')quiet=1;else if(*expanded=='-')ignore=1;else return fail(m,"recursive recipe prefix unsupported",0);expanded++;while(*expanded==' '||*expanded=='\t')expanded++;}
+    if(!*expanded)return 0;
     if(m->dry||(!quiet&&!m->silent)) {puts(expanded);fflush(stdout);}
+    if(*expanded=='#')return 0;
     n=words(m,expanded,&args,1);if(n<0)return -1;if(!n)return 0;
     if(m->dry)return 0;
     {char **with_tool=(char **)temporary(m,(n+2)*sizeof(char *));if(!with_tool)return -1;memcpy(with_tool+1,args,(n+1)*sizeof(char *));args=with_tool;}
@@ -818,6 +912,17 @@ static int execute_scoped(Make *m,const char *text,const Auto *a) {
         } else rc=xh_driver_main(n+1,args);
     }
     if(rc){fprintf(stderr,"xhccm make: recipe failed (%d)%s\n",rc,ignore?" (ignored)":"");if(!ignore){m->command_failed=1;return -1;}}
+    return 0;
+}
+static int execute_scoped(Make *m,const char *text,const Auto *a) {
+    char *expanded=temp_copy(m,""),*line,*next;int quiet=0,ignore=0;
+    while(*text==' '||*text=='\t')text++;
+    while(*text=='@'||*text=='-'||*text=='+'){if(*text=='@')quiet=1;else if(*text=='-')ignore=1;else return fail(m,"recursive recipe prefix unsupported",0);text++;while(*text==' '||*text=='\t')text++;}
+    if(!expanded||expand(m,text,a,expanded,0))return -1;
+    line=expanded;
+    do {size_t mark=m->serial;int rc;next=strchr(line,'\n');if(next)*next++=0;
+        rc=execute_line(m,line,quiet,ignore);scope_end(m,mark,0);if(rc)return -1;line=next;
+    }while(line);
     return 0;
 }
 static void delete_failed_target_scoped(Make *m,const char *name,int had_before,const struct stat *before);
