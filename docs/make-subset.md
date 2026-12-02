@@ -152,7 +152,7 @@ Supported syntax and behavior:
   a matching pattern recipe. Empty explicit dummy rules support `-MP` output.
   Includes accept multiple filenames, with missing files ignored for optional
   includes. Includes are read only; make does not regenerate or reread them.
-- Tab-prefixed recipe lines; automatic `$@`, `$<`, `$^` (deduplicated), and `$*`.
+- Tab-prefixed recipe lines; automatic `$@`, `$<`, `$^` (deduplicated), and `$*`. Suffix/pattern substitution references also read automatic values, including `$(@:.o=.d)` and `$(^:%.o=%.d)`. Automatic paths are copied without rescanning literal dollars; inside a recipe they take priority over ordinary variables with the same single-character name.
   `$?` lists deduplicated normal prerequisites that are newer than the target
   or were rebuilt during traversal, and lists all normal prerequisites when
   the target is missing. This includes coarse-timestamp rebuild propagation.
@@ -232,7 +232,7 @@ Make state uses dynamically allocated, tracked storage: general builds allow 2 M
 
 Expanded values are limited to 262144 bytes (NUL is additional), word lists to 8192 entries, expansion call depth to 32, includes to eight levels, and dependency traversal to 32 levels. Depth measures implementation expansion calls, not a promise of 32 arbitrarily nested GNU functions. Limits and request-memory failures diagnose rather than truncate; the memory cap can reject an operation before a per-value/count cap. Paths retain a 2048-byte bound and at most 128 matching variable patterns are applied to one target. All make allocations are freed on exit and the entry restores its original current directory. Compiler static storage and temporary heaps coexist with make state inside the same application memory; the driver manages their lifetimes separately.
 
-The real minimal MicroPython Makefile now parses beyond its 140-object, 5132-byte dependency declaration. With vpath, define/endef and call implemented, the next observed blocker is the pipe-based qstr generation recipe at `py/py.mk:275`. The current dry-run prints then validates command syntax and rejects its shell operator; printed Python/compiler commands were not executed. This proves progress into generated-header dependency traversal, not complete object traversal or a firmware build.
+The real minimal MicroPython Makefile now parses beyond its 140-object, 5132-byte dependency declaration. With vpath, define/endef and call implemented, the next observed blocker is the pipe-based qstr generation recipe at `py/py.mk:275`. Dry-run now expands and prints recipes without execution-syntax validation, so unsupported actual shell commands can still be inspected; make expansion errors and recursive `+` remain diagnosed. Actual execution still validates before dispatch and rejects shell operators. The original Makefile's 140 compile plans have been compared with the GNU object/source set. Printed Python/compiler commands are not executed, and generated-resource handling remains a separate [planned contract](prepared-project-resources.md), not a completed firmware build.
 
 Run `tests/test_make.py` after building `xhccm.wasm`. It defaults to Wasmtime and
 `build/wasm/xhccm.wasm`; `XHCCM_COMMAND` accepts a JSON command array for

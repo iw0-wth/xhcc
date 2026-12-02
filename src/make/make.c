@@ -383,13 +383,27 @@ static int function_impl(Make *m,char *expr,const Auto *a,char **outp,int depth)
     values=(char **)temporary(m,3*sizeof(char *));if(!values)return -1;values[0]=temp_copy(m,"");values[1]=temp_copy(m,"");values[2]=temp_copy(m,"");if(m->error)return -1;
     rc=function_inner(m,expr,a,(*outp),depth,values);release(m,values,3*sizeof(char *));return rc;
 }
+static const char *auto_value(const Auto *a,const char *name) {
+    const char *value;
+    if(!a||!name[0]||name[1])return 0;
+    switch(name[0]) {
+    case '@':value=a->target;break;case '<':value=a->first;break;
+    case '^':value=a->all;break;case '*':value=a->stem;break;
+    case '?':value=a->newer;break;case '|':value=a->order;break;
+    case '+':value=a->plus;break;default:return 0;
+    }
+    return value?value:"";
+}
 static int substitution_ref_impl(Make *m,char *expr,const Auto *a,char **outp,int depth) {
-    char *colon=separator(expr,':'),*equal;char **values;Var *v;int rc=-1;
+    char *colon=separator(expr,':'),*equal;char **values;Var *v;const char *automatic;int rc=-1;
     if(!colon)return 0;*colon++=0;equal=separator(colon,'=');
     if(!equal)return fail(m,"substitution reference missing equals",0);*equal++=0;
     values=(char **)temporary(m,3*sizeof(char *));if(!values)return -1;values[0]=temp_copy(m,"");values[1]=temp_copy(m,"");values[2]=temp_copy(m,"");if(m->error)return -1;
-    if(expand(m,expr,a,values[2],depth+1))goto done;v=variable(m,values[2]);
-    if(!v)values[2][0]=0;
+    if(expand(m,expr,a,values[2],depth+1))goto done;
+    automatic=auto_value(a,values[2]);v=automatic?0:variable(m,values[2]);
+    /* Automatic paths are already expanded; literal dollars must survive. */
+    if(automatic){if(reserve(m,&values[2],strlen(automatic)))goto done;strcpy(values[2],automatic);}
+    else if(!v)values[2][0]=0;
     else if(v->simple){if(strlen(v->value)>TEXT_LIMIT){fail(m,"variable text exceeds limit",0);goto done;}if(reserve(m,&values[2],strlen(v->value)))goto done;strcpy(values[2],v->value);}
     else if(expand(m,v->value,a,values[2],depth+1))goto done;
     if(expand(m,colon,a,values[0],depth+1)||expand(m,equal,a,values[1],depth+1))goto done;
@@ -882,9 +896,9 @@ static int execute_line(Make *m,char *expanded,int quiet,int ignore) {
     while(*expanded=='@'||*expanded=='-'||*expanded=='+'){if(*expanded=='@')quiet=1;else if(*expanded=='-')ignore=1;else return fail(m,"recursive recipe prefix unsupported",0);expanded++;while(*expanded==' '||*expanded=='\t')expanded++;}
     if(!*expanded)return 0;
     if(m->dry||(!quiet&&!m->silent)) {puts(expanded);fflush(stdout);}
-    if(*expanded=='#')return 0;
+    /* Dry-run prints expanded recipes without validating executable syntax. */
+    if(m->dry||*expanded=='#')return 0;
     n=words(m,expanded,&args,1);if(n<0)return -1;if(!n)return 0;
-    if(m->dry)return 0;
     {char **with_tool=(char **)temporary(m,(n+2)*sizeof(char *));if(!with_tool)return -1;memcpy(with_tool+1,args,(n+1)*sizeof(char *));args=with_tool;}
     args[0]="xhccm";
     if(!strcmp(args[1],"echo")) {for(i=2;i<=n;i++)printf("%s%s",i>2?" ":"",args[i]);putchar('\n');}
