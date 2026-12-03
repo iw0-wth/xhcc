@@ -10,10 +10,12 @@
 #include <string.h>
 #include <stdint.h>
 #include <errno.h>
-#include <dirent.h>
-#include <sys/stat.h>
 #ifdef _WIN32
 #include <windows.h>
+#include <wchar.h>
+#else
+#include <dirent.h>
+#include <sys/stat.h>
 #endif
 
 #define RM_BYTES (1024u * 1024u)
@@ -73,26 +75,84 @@ static int valid_hex(const char *s) {
     for (i = 0; i < 64; ++i) if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'a' && s[i] <= 'f'))) return 0;
     return 1;
 }
+#ifdef _WIN32
+/* Valid UTF-8 needs no more UTF-16 code units than input bytes. */
+static int wide_path(const char *path, wchar_t wide[RM_PATH + 1]) {
+    if (strlen(path) > RM_PATH) return 0;
+    return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1,
+                               wide, RM_PATH + 1) != 0;
+}
+#endif
+static FILE *open_binary(const char *path) {
+#ifdef _WIN32
+    wchar_t wide[RM_PATH + 1];
+    if (!wide_path(path, wide)) return NULL;
+    return _wfopen(wide, L"rb");
+#else
+    return fopen(path, "rb");
+#endif
+}
 /* Do not follow a final symlink/reparse point. Parent paths are trusted author
  * paths, not a filesystem sandbox; concurrent mutation is outside this API. */
 static int kind_of(const char *path) {
-    struct stat st;
 #ifdef _WIN32
-    DWORD attrs = GetFileAttributesA(path);
-    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
-    if (stat(path, &st)) return 0;
+    wchar_t wide[RM_PATH + 1]; DWORD attrs;
+    if (!wide_path(path, wide)) return 0;
+    attrs = GetFileAttributesW(wide);
+    if (attrs == INVALID_FILE_ATTRIBUTES ||
+        (attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE))) return 0;
+    return (attrs & FILE_ATTRIBUTE_DIRECTORY) ? 'D' : 'F';
 #else
+    struct stat st;
     if (lstat(path, &st)) return 0;
-#endif
     if (S_ISREG(st.st_mode)) return 'F';
     if (S_ISDIR(st.st_mode)) return 'D';
     return 0;
+#endif
 }
+/* Keep enumeration native at the boundary; the digest loop consumes UTF-8. */
+#ifdef _WIN32
+typedef struct Directory {
+    HANDLE handle;
+    WIN32_FIND_DATAW entry;
+    int first;
+    char name[RM_PATH + 1];
+} Directory;
+static int directory_open(Directory *dir, const char *path) {
+    wchar_t pattern[RM_PATH + 3]; size_t n;
+    if (!wide_path(path, pattern)) return -1;
+    n = wcslen(pattern); pattern[n++] = L'/'; pattern[n++] = L'*'; pattern[n] = 0;
+    dir->handle = FindFirstFileW(pattern, &dir->entry); dir->first = 1;
+    return dir->handle == INVALID_HANDLE_VALUE ? -1 : 0;
+}
+static int directory_next(Directory *dir, const char **name) {
+    if (!dir->first && !FindNextFileW(dir->handle, &dir->entry))
+        return GetLastError() == ERROR_NO_MORE_FILES ? 0 : -1;
+    dir->first = 0;
+    if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, dir->entry.cFileName,
+                            -1, dir->name, sizeof(dir->name), NULL, NULL)) return -1;
+    *name = dir->name; return 1;
+}
+static int directory_close(Directory *dir) { return FindClose(dir->handle) ? 0 : -1; }
+#else
+typedef struct Directory { DIR *handle; } Directory;
+static int directory_open(Directory *dir, const char *path) {
+    dir->handle = opendir(path); return dir->handle ? 0 : -1;
+}
+static int directory_next(Directory *dir, const char **name) {
+    struct dirent *de;
+    /* errno is set by readdir on failure, preserved on EOF. */
+    errno = 0; de = readdir(dir->handle);
+    if (!de) return errno ? -1 : 0;
+    *name = de->d_name; return 1;
+}
+static int directory_close(Directory *dir) { return closedir(dir->handle); }
+#endif
 static int file_hash(const char *path, char hex[65]) {
     unsigned char block[4096], digest[32]; size_t n;
     FILE *f; XhSha256 ctx; int bad;
     if (kind_of(path) != 'F') return -1;
-    f = fopen(path, "rb"); if (!f) return -1;
+    f = open_binary(path); if (!f) return -1;
     xh_sha256_init(&ctx);
     while ((n = fread(block, 1, sizeof(block), f)) != 0) xh_sha256_update(&ctx, block, n);
     bad = ferror(f); if (fclose(f)) bad = 1;
@@ -107,33 +167,33 @@ static int entry_cmp(const void *a, const void *b) {
     return c ? c : (nx > ny) - (nx < ny);
 }
 static int directory_hash(Budget *b, const char *path, char hex[65]) {
-    DIR *dir = NULL; struct dirent *de; char **names = NULL;
+    Directory dir; const char *name; char **names = NULL;
     char child[RM_PATH + 1]; unsigned char digest[32]; XhSha256 ctx;
     size_t n = 0, i; int result = -1, type;
     if (kind_of(path) != 'D') return -1;
-    dir = opendir(path); if (!dir) return -1;
+    if (directory_open(&dir, path)) return -1;
     names = (char **)take(b, RM_RECORDS * sizeof(*names)); if (!names) goto done;
     for (;;) {
         size_t len;
-        /* errno is set by readdir on failure, preserved on EOF. */
-        errno = 0; de = readdir(dir);
-        if (!de) { if (errno) goto done; break; }
-        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
-        len = strlen(de->d_name);
-        if (n == RM_RECORDS || !len || strpbrk(de->d_name, "\t\r\n\\:") || !utf8((const unsigned char *)de->d_name)) goto done;
+        int next = directory_next(&dir, &name);
+        if (next < 0) goto done;
+        if (!next) break;
+        if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
+        len = strlen(name);
+        if (n == RM_RECORDS || !len || strpbrk(name, "\t\r\n\\:") || !utf8((const unsigned char *)name)) goto done;
         if (strlen(path) + 1 + len > RM_PATH) goto done;
-        snprintf(child, sizeof(child), "%s/%s", path, de->d_name);
+        snprintf(child, sizeof(child), "%s/%s", path, name);
         type = kind_of(child); if (!type) goto done;
         names[n] = (char *)take(b, len + 4); if (!names[n]) goto done;
         names[n][0] = (char)type; names[n][1] = '\t';
-        memcpy(names[n] + 2, de->d_name, len); names[n][len + 2] = '\n'; names[n][len + 3] = 0; ++n;
+        memcpy(names[n] + 2, name, len); names[n][len + 2] = '\n'; names[n][len + 3] = 0; ++n;
     }
     qsort(names, n, sizeof(*names), entry_cmp);
     xh_sha256_init(&ctx);
     for (i = 0; i < n; ++i) xh_sha256_update(&ctx, names[i], strlen(names[i]));
     xh_sha256_final(&ctx, digest); xh_sha256_hex(digest, hex); result = 0;
 done:
-    if (closedir(dir)) result = -1;
+    if (directory_close(&dir)) result = -1;
     for (i = 0; i < n; ++i) drop(b, names[i]);
     drop(b, names); return result;
 }
@@ -147,7 +207,7 @@ int xh_resources_load(const char *manifest, XhResourceSet **out, char *error, si
     if (!out) return fail(error, cap, why, NULL);
     *out = NULL;
     if (!manifest || (!error && cap)) return fail(error, cap, why, NULL);
-    f = fopen(manifest, "rb"); if (!f) return fail(error, cap, "cannot read manifest", manifest);
+    f = open_binary(manifest); if (!f) return fail(error, cap, "cannot read manifest", manifest);
     records = (Record *)take(&b, RM_RECORDS * sizeof(*records));
     set = (XhResourceSet *)take(&b, sizeof(*set));
     if (!records || !set) { why = "allocation limit or failure"; goto done; }

@@ -1,6 +1,6 @@
 # Prepared project resources
 
-Status: generic host fingerprinting and xhccm verification of prepositioned resources are implemented. MicroPython-specific producer execution, complete input/profile binding and full firmware execution remain pending. No file-copy importer is implemented. Fine RAM optimization remains paused; application budgets follow [general project budgets](general-project-budgets.md).
+Status: generic host fingerprinting and xhccm verification of prepositioned resources are implemented. A real MicroPython preparation and 140-object xhccm build with unchanged incremental verification has completed; complete producer input/profile binding and full firmware execution remain pending. No file-copy importer is implemented. Fine RAM optimization remains paused; application budgets follow [general project budgets](general-project-budgets.md).
 
 ## Separation of responsibilities
 
@@ -63,3 +63,11 @@ The original `compile_c` uses a shell failure branch and cp/sed/rm dependency po
 5. Validate ELF/BIN, natural Reset/REPL, unchanged incremental builds, source updates and stale-resource rejection.
 
 A successful dry-run proves planned traversal and command printing only. It does not prove any of these execution gates.
+
+## Recorded first real prepared build
+
+The new SD `build-xhccm-first` used genuine GNU make/Python producers (7.870 seconds), producing 49 resources whose SHA-256 values all match the retained reference. A fixed xhccm module from source basis b3d3cda then compiled the actual 140-source/object reference set, producing 140 ARM ELF objects and 140 `.P` files. All 140 object hashes match the earlier standalone compiler reference; NLR instruction and seven startup relocation gates passed.
+
+The first compilation used a 3962-record inventory. Postcompile dependency audit found two missing extmod headers; both and their directory membership were added without erasing the first manifest. A subsequent actual unchanged invocation under the strengthened 3965-record, 472236-byte manifest issued zero compilation commands, with identical SHA-256 and mtime_ns for all 329 object/dep/resource files. All 223 observed compiler include paths are now listed. This is evidence of actual compilation and unchanged incremental behavior, not a retrospective claim that the first inventory was complete.
+
+Remaining boundaries: 22 external GNU producer headers have host SHA pins but their live originals are not checked by the WASI manifest; linemarkers do not prove exhaustive or negative-lookup closure. Invocation flags are compared by the trusted host runner, not automatically by arbitrary C CLI calls. Firmware linking, runtime probes, source-update incremental behavior and project stale-resource mutation tests remain pending. Host preparation and xhccm consumption remain separate execution stages.

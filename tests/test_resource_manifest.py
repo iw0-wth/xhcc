@@ -17,25 +17,41 @@ HARNESS = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-static long attempt, failed = -1;
+static long attempt, failed = -1, live;
 void *rm_test_malloc(size_t n) {
+    void *p;
     if (attempt++ == failed) return NULL;
-    return malloc(n);
+    p = malloc(n);
+    if (p) ++live;
+    return p;
+}
+void rm_test_free(void *p) {
+    if (p) --live;
+    free(p);
 }
 int main(int argc, char **argv) {
     XhResourceSet *set = (XhResourceSet *)1;
     char error[160]; int rc;
     if (argc < 2) return 10;
     if (argc > 3) failed = strtol(argv[3], NULL, 10);
-    rc = xh_resources_load(argv[1], &set, error, sizeof(error));
+    rc = xh_resources_load(!strcmp(argv[1], "@unicode-manifest") ?
+                           "\xe6\xb8\x85\xe5\x8d\x95.txt" : argv[1],
+                           &set, error, sizeof(error));
     if (rc) {
         if (set) return 11;
+        if (live) return 12;
         fprintf(stderr, "%s\n", error); return 1;
     }
-    if (argc > 2) printf("%d\n", xh_resources_contains(set, argv[2]));
+    /* ASCII selectors keep the test independent of Windows main argv ACP. */
+    if (argc > 2) {
+        const char *query = argv[2];
+        if (!strcmp(query, "@unicode-output")) query = "\xe8\xb5\x84\xe6\xba\x90.h";
+        if (!strcmp(query, "@unicode-alias")) query = "./\xe8\xb5\x84\xe6\xba\x90.h";
+        printf("%d\n", xh_resources_contains(set, query));
+    }
     xh_resources_free(set);
     xh_resources_free(NULL);
-    return 0;
+    return live ? 12 : 0;
 }
 '''
 
@@ -58,7 +74,7 @@ class ResourceManifest(unittest.TestCase):
         harness.write_text(HARNESS)
         obj = cls.build / 'resource.o'
         common = [*cc, '-std=c99', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT / 'include')]
-        subprocess.run([*common, '-Dmalloc=rm_test_malloc', '-c', str(ROOT / 'src/make/resource_manifest.c'), '-o', str(obj)], check=True)
+        subprocess.run([*common, '-Dmalloc=rm_test_malloc', '-Dfree=rm_test_free', '-c', str(ROOT / 'src/make/resource_manifest.c'), '-o', str(obj)], check=True)
         subprocess.run([*common, str(harness), str(obj), str(ROOT / 'src/make/sha256.c'), '-o', str(cls.exe)], check=True)
 
     @classmethod
@@ -81,14 +97,16 @@ class ResourceManifest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_manifest(self, records=None, raw=None, success=True, query='generated.h', alloc=None):
-        manifest = self.dir / 'resources.txt'
+    def run_manifest(self, records=None, raw=None, success=True, query='generated.h', alloc=None,
+                     unicode_manifest=False):
+        manifest = self.dir / ('清单.txt' if unicode_manifest else 'resources.txt')
         manifest.write_bytes(raw if raw is not None else ('XHRESOURCES 1\n' + '\n'.join(self.records if records is None else records) + '\n').encode())
         before = (self.dir / 'generated.h').read_bytes() if (self.dir / 'generated.h').exists() else None
-        args = [*self.runtime, str(self.exe), 'resources.txt', query]
+        args = [*self.runtime, str(self.exe),
+                '@unicode-manifest' if unicode_manifest else 'resources.txt', query]
         if alloc is not None:
             args.append(str(alloc))
-        proc = subprocess.run(args, cwd=self.dir, text=True, capture_output=True, timeout=30)
+        proc = subprocess.run(args, cwd=self.dir, text=True, encoding='utf-8', capture_output=True, timeout=30)
         self.assertEqual(proc.returncode == 0, success, proc.stdout + proc.stderr)
         after = (self.dir / 'generated.h').read_bytes() if (self.dir / 'generated.h').exists() else None
         self.assertEqual(before, after)
@@ -157,7 +175,7 @@ class ResourceManifest(unittest.TestCase):
         for i in range(16):
             manifest = self.dir / 'resources.txt'
             manifest.write_text('XHRESOURCES 1\n' + '\n'.join(self.records) + '\n')
-            proc = subprocess.run([*self.runtime, str(self.exe), 'resources.txt', 'generated.h', str(i)], cwd=self.dir, text=True, capture_output=True, timeout=30)
+            proc = subprocess.run([*self.runtime, str(self.exe), 'resources.txt', 'generated.h', str(i)], cwd=self.dir, text=True, encoding='utf-8', capture_output=True, timeout=30)
             self.assertIn(proc.returncode, (0, 1), proc.stderr)
             successes += proc.returncode == 0
         self.assertGreater(successes, 0)
@@ -189,6 +207,50 @@ class ResourceManifest(unittest.TestCase):
         records.append('directory\t' + digest + '\tinventory')
         proc = self.run_manifest(records=records, success=False)
         self.assertIn('allocation limit', proc.stderr)
+
+    def unicode_fixture(self):
+        files = {'café.h': b'accented input', '资源.h': b'unicode output',
+                 '目录/成员.h': b'member', '目录/😀.h': b'non-BMP'}
+        (self.dir / '目录').mkdir()
+        (self.dir / '目录/é子目录').mkdir()
+        for name, data in files.items():
+            (self.dir / name).write_bytes(data)
+        members = [('F', '成员.h'), ('F', '😀.h'), ('D', 'é子目录')]
+        canonical = ''.join(kind + '\t' + name + '\n'
+                            for kind, name in sorted(members, key=lambda item: item[1].encode('utf-8')))
+        records = ['input\t' + sha(files['café.h']) + '\tcafé.h',
+                   'output\t' + sha(files['资源.h']) + '\t资源.h',
+                   'input\t' + sha(files['目录/成员.h']) + '\t目录/成员.h',
+                   'input\t' + sha(files['目录/😀.h']) + '\t目录/😀.h',
+                   'directory\t' + sha(canonical.encode('utf-8')) + '\t目录']
+        return records
+
+    def test_unicode_files_directory_members_and_exact_queries(self):
+        records = self.unicode_fixture()
+        self.assertEqual(self.run_manifest(records=records, query='@unicode-output').stdout, '1\n')
+        self.assertEqual(self.run_manifest(records=records, query='@unicode-output',
+                                           unicode_manifest=True).stdout, '1\n')
+        self.assertEqual(self.run_manifest(records=records, query='@unicode-alias').stdout, '0\n')
+        # Every allocation failure must close enumeration and free prior entries.
+        for i in range(14):
+            self.run_manifest(records=records, query='@unicode-output', alloc=i,
+                              success=i >= 11)
+        self.run_manifest(records=['directory\t' + sha(b'') + '\t目录/é子目录'])
+        (self.dir / '目录/新增.h').write_bytes(b'new')
+        self.assertIn('digest mismatch', self.run_manifest(records=records, success=False).stderr)
+
+    def test_unicode_host_producer_interoperability(self):
+        import importlib.util
+        records = self.unicode_fixture()
+        spec = importlib.util.spec_from_file_location('prepare_unicode_resources', ROOT / 'tools/prepare_resources.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.prepare_manifest(self.dir, 'resources.txt',
+                                inputs=['café.h', '目录/成员.h', '目录/😀.h'],
+                                outputs=['资源.h'], directories=['目录'])
+        raw = (self.dir / 'resources.txt').read_bytes()
+        self.assertEqual(set(raw.decode('utf-8').splitlines()[1:]), set(records))
+        self.assertEqual(self.run_manifest(raw=raw, query='@unicode-output').stdout, '1\n')
 
     def test_host_producer_interoperability(self):
         import importlib.util
