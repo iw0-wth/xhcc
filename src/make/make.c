@@ -3,6 +3,7 @@
 #include "xh_driver.h"
 #include "xh_linker_cli.h"
 #include "xh_package.h"
+#include "xh_resource_manifest.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -38,6 +39,7 @@ typedef struct VPath {struct VPath *next;char *pattern,*dirs;} VPath;
 typedef struct Make {
     Mem *mem; size_t used, serial; Var *vars; Rule *rules,*last,*current;
     Node *nodes; VPath *vpaths; char *search_path; char *first,*phony,*precious; int error,dry,force,silent,keep,recipe_conflict,multi_rule,delete_on_error,command_failed,call_args;
+    XhResourceSet *resources;
 } Make;
 typedef struct Auto { const char *target,*first,*all,*stem,*newer,*order,*plus; } Auto;
 static int fail(Make *m,const char *what,const char *detail) {
@@ -978,6 +980,16 @@ static int build_impl_scoped(Make *m,const char *name,int depth) {
     for(node=m->nodes;node;node=node->next)if(!strcmp(node->name,name))break;
     if(node){if(node->state==1)return fail(m,"dependency cycle",name);return node->failed?-1:0;}
     node=(Node *)alloc(m,sizeof(*node));if(!node)return -1;node->name=copy(m,name);if(!node->name)return -1;node->next=m->nodes;m->nodes=node;node->state=1;
+    /* Explicit, verified outputs are satisfied leaves, even under -B. The
+     * caller must keep the workspace exclusive after the entry-time check;
+     * this is a stale-resource contract, not a signature or whole-build lock.
+     * Phony conflicts are diagnosed on traversal, before this target's recipe;
+     * a later conflict does not roll back earlier independent recipes. */
+    if(xh_resources_contains(m->resources,name)) {
+        if(isphony(m,name)){fail(m,"resource target conflicts with .PHONY",name);goto bad;}
+        node->resolved=copy(m,name);if(!node->resolved)goto bad;
+        node->state=2;node->changed=0;node->failed=0;return 0;
+    }
     frame=(Frame *)alloc(m,sizeof(*frame));if(!frame)goto bad;frame->deps=temp_copy(m,"");frame->all=temp_copy(m,"");frame->stem=temp_copy(m,"");if(m->error)goto bad;
     deps=frame->deps;all=frame->all;stem=frame->stem;dv=frame->dv;
     phony=isphony(m,name);
@@ -1098,7 +1110,7 @@ done:
     release(m,matches,sizeof(*matches));return rc;
 }
 int xh_make_main(int argc,char **argv) {
-    Make m;int i,rc=0,nt=0;char **targets=0,*file="Makefile",cwd[PATH_LIMIT];Mem *p;
+    Make m;int i,rc=0,nt=0;char **targets=0,*file="Makefile",*manifest=0,cwd[PATH_LIMIT];Mem *p;
     memset(&m,0,sizeof(m));if(!getcwd(cwd,sizeof(cwd)))return 1;
     setvar(&m,"CC","arm-none-eabi-gcc",'=',0);
     if(variable(&m,"CC"))variable(&m,"CC")->is_default=1;
@@ -1108,7 +1120,13 @@ int xh_make_main(int argc,char **argv) {
     }
     for(i=0;i<argc;i++) {
         char *arg=argv[i];
-        if(!strcmp(arg,"--always-make"))m.force=1;
+        if(!strcmp(arg,"--resource-manifest")||!strncmp(arg,"--resource-manifest=",20)) {
+            char *value=0;
+            if(manifest){fail(&m,"only one --resource-manifest is allowed",0);break;}
+            if(!strcmp(arg,"--resource-manifest")){if(++i==argc){fail(&m,"option needs value",arg);break;}value=argv[i];}else value=arg+20;
+            if(!*value){fail(&m,"option needs value",arg);break;}manifest=value;
+        }
+        else if(!strcmp(arg,"--always-make"))m.force=1;
         else if(!strcmp(arg,"--dry-run"))m.dry=1;
         else if(!strcmp(arg,"--silent"))m.silent=1;
         else if(!strcmp(arg,"--keep-going"))m.keep=1;
@@ -1119,6 +1137,14 @@ int xh_make_main(int argc,char **argv) {
         else if(arg[0]=='-'&&arg[1]) {char *c=arg+1;for(;*c;c++){if(*c=='n')m.dry=1;else if(*c=='B')m.force=1;else if(*c=='s')m.silent=1;else if(*c=='k')m.keep=1;else {fail(&m,"unsupported option",arg);break;}}}
         else if(strchr(arg,'=')) {char *s=temp_copy(&m,arg);if(!s||assignment(&m,s,1)<0)break;release(&m,s,0);}
         else if(nt<WORD_LIMIT){if(word_push(&m,&targets,nt,arg))break;nt++;}else {fail(&m,"too many targets",0);break;}
+    }
+    /* Resolve the manifest against the final -C directory. Do not read any
+     * makefile before all declared inputs, outputs and directories validate:
+     * parsing itself can emit $(info) or stop at $(error). */
+    if(!m.error&&manifest) {
+        char error[512];error[0]=0;
+        if(xh_resources_load(manifest,&m.resources,error,sizeof(error)))
+            fail(&m,"resource manifest validation failed",error[0]?error:manifest);
     }
     if(!m.error&&parse(&m,file,0,0)==0) {
         {Var *g=variable(&m,"GPATH"),*v=variable(&m,"VPATH");char *value=temp_copy(&m,"");
@@ -1134,6 +1160,7 @@ int xh_make_main(int argc,char **argv) {
         if(!m.error)for(i=0;i<nt;i++)if(build(&m,targets[i],0)){rc=1;if(!m.keep)break;}
     }
     if(m.error)rc=1;if(chdir(cwd))rc=1;
+    xh_resources_free(m.resources);
     while((p=m.mem)!=0){m.mem=p->next;free(p);}return rc;
 }
 

@@ -1,6 +1,6 @@
-# Prepared project resources: proposed workflow
+# Prepared project resources
 
-Status: design for the next xhccm phase, not an implemented importer or completed firmware build. Fine RAM optimization remains paused; application budgets follow [general project budgets](general-project-budgets.md).
+Status: generic host fingerprinting and xhccm verification of prepositioned resources are implemented. MicroPython-specific producer execution, complete input/profile binding and full firmware execution remain pending. No file-copy importer is implemented. Fine RAM optimization remains paused; application budgets follow [general project budgets](general-project-budgets.md).
 
 ## Separation of responsibilities
 
@@ -23,7 +23,24 @@ The inspected minimal build has 49 generated resources: 12 principal outputs, 3 
 
 Cat/sed/pipeline support alone cannot replace this Python generation logic: source provenance, extraction, ordering and encoded QSTR data remain necessary.
 
-## Proposed validation gate
+## Implemented generic validation gate
+
+```text
+python tools/prepare_resources.py --cwd PROJECT --manifest build/resources.txt --input profile.json --input-list sources.list --output build/generated.h --directory src
+xhccm make --resource-manifest build/resources.txt -C PROJECT
+```
+
+The host command hashes existing files; it does not execute producers, copy outputs or discover dependencies. A list file is not implicitly an input itself: add `--input sources.list` if its bytes must also be bound. The caller declares the closure and writes producer/profile/ordered-argv metadata explicitly. Live make/driver flags are not automatically compared with that metadata in this first version.
+
+`--resource-manifest` accepts a separate value or `=FILE`, at most once. The path and all record paths resolve against the final directory after every `-C`, not against the manifest's directory. Validation occurs before reading the Makefile, including its `$(info)`/`$(error)` expressions. Every invocation, including dry-run, rehashes all records.
+
+The UTF-8 text format is `XHRESOURCES 1` followed by `kind<TAB>lowercase SHA256<TAB>relative POSIX path` records. `input` and `output` hash regular-file bytes. `directory` binds all direct children, including hidden names: sort unsigned UTF-8 basename bytes and hash `F<TAB>name<LF>` or `D<TAB>name<LF>`. Directories are not recursively traversed; declare each relevant source directory. Final symlink/reparse points and special children are rejected; parent paths are trusted author paths, not a filesystem sandbox.
+
+Limits are 8192 records, 512 outputs, 512 directories, 8192 direct children per directory, 511-byte paths, 1 MiB manifest and 1 MiB live verifier requested heap (excluding libc overhead). Fixed I/O scratch adds less than 8 KiB stack. Independent caps need not be simultaneously attainable. LF/CRLF records are accepted; unknown records, malformed hashes, duplicate same-kind paths and unsupported paths fail. Absolute paths, backslashes and colons are not supported.
+
+Only verified `output` names become satisfied graph leaves, with changed=false and no generator/FORCE traversal, even under `-B`. Names match exactly; `./generated.h` is distinct from `generated.h`. Unlisted targets retain normal behavior. Phony/output conflicts diagnose on traversal before that target's recipe; a later conflict does not roll back earlier independent recipes. Validation itself never modifies files. Callers must keep the workspace exclusive after checking; the manifest is trusted author input, not an authenticated signature.
+
+## Remaining project-level binding and preparation
 
 A generic resource manifest should be checked on every invocation before targets are treated as satisfied. It must bind ordered argv (including repeated defines/undefines and include order), configuration/environment, tool/package identity, scripts, source/header closure and membership, and output bytes. File count, path length and manifest size need explicit bounds; file hashing should stream rather than load entire input trees into RAM.
 
@@ -31,7 +48,7 @@ Checks must reject missing, modified and added relevant inputs, stale flags or s
 
 Only individually declared, fully verified resource targets may be treated as already satisfied. FORCE, generated dependencies and parent update state need explicit semantics; there must be no blanket skip of all generators or shell recipes. The design must also account for the current parser's rejection of duplicate explicit recipes, rather than assuming GNU recipe replacement works.
 
-The compiler's existing FNV request fingerprint is not SHA-256. A bounded incremental SHA-256 implementation and its license/test vectors must be reviewed before claiming on-device SHA-256 verification. Host SHA-256 checks alone do not establish that the MCU importer verified SHA-256. No importer or hash implementation is delivered by this document.
+The compiler's existing FNV request fingerprint is not SHA-256. This implementation adds an independent C99 incremental SHA-256 module under the project MIT license. Native and WASI tests each cover 203 vectors/segmentations, including standard vectors, padding boundaries and one million `a` bytes against Python hashlib. The C verifier streams files through this implementation; host hashing alone is not used as evidence of application-side verification. This remains a staleness mechanism, not manifest authenticity or a demonstrated MCU runtime deployment.
 
 ## Compilation recipe adaptation
 

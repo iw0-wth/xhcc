@@ -3,11 +3,11 @@
 `xhccm` is the compiler driver with an in-process C99 make subset:
 
 ```
-xhccm make [TOOL] [-f file] [-C dir] [-n/-B/-s/-k] [NAME=VALUE] [targets]
+xhccm make [TOOL] [-f file] [-C dir] [--resource-manifest FILE] [-n/-B/-s/-k] [NAME=VALUE] [targets]
 xhccm arm-none-eabi-gcc -c source.c -o source.o
 ```
 
-The first form runs make; all other invocations call `xh_driver_main` directly.
+The first form runs make; all other invocations call `xh_driver_main` directly. An optional [resource manifest](prepared-project-resources.md) validates declared input/output bytes and directory membership before parsing. Only verified output targets become satisfied leaves; no generators execute through this option. The host tool fingerprints already prepared files, while project-specific producer/profile closure remains the caller's responsibility.
 The optional leading TOOL is recognized through package discovery, including
 package-provided names. It supplies the default `CC` (otherwise
 `arm-none-eabi-gcc`). A makefile assignment to
