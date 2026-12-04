@@ -2,6 +2,7 @@
 #include "xh_make.h"
 #include "xh_driver.h"
 #include "xh_linker_cli.h"
+#include "xh_relocation.h"
 #include "xh_package.h"
 #include "xh_resource_manifest.h"
 #include <stdio.h>
@@ -915,7 +916,7 @@ static int execute_line(Make *m,char *expanded,int quiet,int ignore) {
         if(n!=3)return fail(m,"cp requires source and destination",0);
         in=fopen(args[2],"rb");if(!in)rc=1;else {out=fopen(args[3],"wb");if(!out)rc=1;else {while((got=fread(buf,1,sizeof(buf),in))!=0)if(fwrite(buf,1,got,out)!=got){rc=1;break;}if(ferror(in))rc=1;if(fclose(out))rc=1;}fclose(in);}
     } else if(!strcmp(args[1],"xhlinker")) {
-        rc=xh_linker_main(n,args+1);
+        rc=xh_linker_main(n,args+1);xh_relocation_release();
     } else {
         const char *root=getenv("XHCC_PACKAGE_ROOT");if(!root||!*root)root="packages";
         for(i=2;i<=n;i++) {
@@ -925,7 +926,7 @@ static int execute_line(Make *m,char *expanded,int quiet,int ignore) {
         /* Validate the command itself, even when it resembles a C filename. */
         if(xh_package_has_tool(root,args[1])!=1) {
             fprintf(stderr,"xhccm make: unknown compiler/command: %s\n",args[1]);rc=1;
-        } else rc=xh_driver_main(n+1,args);
+        } else {rc=xh_driver_main(n+1,args);xh_relocation_release();}
     }
     if(rc){fprintf(stderr,"xhccm make: recipe failed (%d)%s\n",rc,ignore?" (ignored)":"");if(!ignore){m->command_failed=1;return -1;}}
     return 0;

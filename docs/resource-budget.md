@@ -71,6 +71,8 @@ attempt-20 进一步测试 4 MiB arena／7 MiB linear／ASM 1 MiB／code 256 KiB
 
 新流式模块SHA6b5e1a496eebc8a0279bfd0cb021cd456773ba535233e51e4466bbb94b23c878（1087971字节），静态结束地址6036828（较前多320）。严格8 MiB新批次完成49准备、140编译和第一条148输入ELF链接，ELF字节同参考；第二条BIN内部链接仍发生未定位site的allocation failure，BIN不存在。统一入口exit1（393.744秒），未运行增量/探针，不回退预算或删功能。9121旧保护文件不变。本次证明ELF瓶颈已降低，但完整8 MiB尚未通过，下一步需测同进程保留堆/碎片而非只套独立核心峰。
 
+后续严格8 MiB私有集成探针复现第二BIN失败点为output-image请求527728字节，当时core used1244731、peak1247077；清理后core live=0，但重定位cache仍45944字节/22规则，make live114007字节。新进程ELF-only/BIN-only分别成功。私有控制在每次完整链接命令返回后释放可重载cache，同进程ELF/BIN均成功、字节同参考，core峰仍1911828/1911620。SDK未提供mallinfo，未测总空闲或最大连续块；控制模块heap base较观察模块多32字节、路径使make live少6/7字节，故仍需未插桩产品复验。生产make现于xh_linker_main和已验证xh_driver_main同步返回后回收cache，路径注册保留、下一命令重载；公共core API缓存语义未改。新5项实际WASI生命周期测试（成功/被忽略失败及同路径规则重载、CLI/driver两分支）通过，随后未插桩生产模块b07ee8a57a5ab032f052621e0f94cf0638aab10f651da3efb256e1226f17d282（1087975字节）在严格8 MiB/128页、原arena/ASM/CODE/stack/make/project限额下完成完整49准备、140编译、两条148输入内部ELF/BIN链接（639.283秒，exit0）。全部对象和固件与9 MiB参考逐字节相同，独立PT_LOAD投影等于BIN；没有删功能或回退预算。第二次无准备调用零编译/零链接，594个BUILD文件摘要/字节数/mtime及成员集合不变，9122旧保护文件不变；新固件独立自然Reset与六阶段REPL通过，data8016/BSS2512 CPU写覆盖、LMA/VMA与清零正确。该完整8 MiB结果为host工具与ARM仿真候选，不是MCU/NuttX/WAMR的12 MiB总任务实测。
+
 NuttX 锁定 WAMR 的普通 linear 路径会物理分配初始大小，并保留整份 Wasm 文件；classic/fast 的额外代码及metadata成本不同。10 MiB linear＋约1.084 MB模块文件＋native任务64 KiB＋解释器执行栈128 KiB，仅余约0.779 MiB至12 MiB，尚不包括其余元数据、WASI、文件系统与分配器开销。linear 内的C栈、WAMR执行栈与native任务栈是三个分项；未取得板配置/实测前，不宣称12 MiB总任务可运行，更不能宣称5～6 MiB已达标。
 
 函数级编译、持久 IR 外存和分阶段 arena 分区是后续方案；必须先证明跨函数符号、类型、优化及诊断引用的生命周期，不能直接按函数清空共享池。以上计量仅是 arena，规则解析堆、文件缓冲、临时登记节点和运行时开销另计。
