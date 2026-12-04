@@ -65,6 +65,10 @@ attempt-20 进一步测试 4 MiB arena／7 MiB linear／ASM 1 MiB／code 256 KiB
 
 继续保持同一源码/全部功能与其他限额，仅将 linear10 MiB降至9 MiB，模块SHA d648dcb2d167fe0096db47b2b2fcbd4d22a813124b113ae2819957a131aee000（1084262字节，initial=max144页），静态结束地址仍6036508。新独立工程初次统一构建exit0（262.674秒），实际准备49资源、编译140对象并完成两条148输入内部ELF/BIN链接；对象和固件与10 MiB参考逐字节相同，BIN等于独立PT_LOAD投影。第二次无准备调用零编译/零链接，594个BUILD文件及成员集合不变，9123个旧保护文件不变；新产物独立自然Reset与六阶段REPL通过，data8016/BSS2512的CPU写覆盖、LMA/VMA与清零正确。仍为host工具与ARM仿真证据，非MCU/NuttX实测；本次未启用链接堆遥测，不沿用旧峰值充当新实测。
 
+在其他参数不变时继续下探linear8 MiB（initial=max128页），完整target-all模块SHA2c6d6e224f09d85d4a957f7b7209215c1c18e6261da8581365f61539d22d2a83。新工程实际准备49资源、成功编译140对象并产140份.P，对象均与9 MiB参考相同；首次148输入内部ELF链接以`ELF link allocation failed`失败（统一入口exit1，542.481秒）。ELF/BIN均不存在；未执行BIN链接、增量或探针，未回退预算、删功能或外部补链接。9123旧保护文件不变。该失败是实际分配失败，不是已证明超过配置4 MiB请求cap；本次全应用堆峰未测。
+
+独立私有WASI分类探针（32 MiB linear，project相同限额，不是8 MiB全应用）重新执行baseline ELF、instrumented ELF/BIN，产物均与参考逐字节相同。ELF/BIN核心requested峰同为2735016字节，第二遍读取index25 compile.o时同刻组成：input139161＋sec90068＋sym623700＋names468407＋scriptIR62556＋text0＋image1351124；所有类别清理归零。新增测量本身另占300字节栈及21056字节静态布局，不称物理堆等同。ELF的stroff=527936，后续符号/字符串/节表尾部823188字节，是保完整输出的流式写出候选；script BIN潜在镜像差额823396字节。两者仍是下一步方案，未实施或验证节省。
+
 NuttX 锁定 WAMR 的普通 linear 路径会物理分配初始大小，并保留整份 Wasm 文件；classic/fast 的额外代码及metadata成本不同。10 MiB linear＋约1.084 MB模块文件＋native任务64 KiB＋解释器执行栈128 KiB，仅余约0.779 MiB至12 MiB，尚不包括其余元数据、WASI、文件系统与分配器开销。linear 内的C栈、WAMR执行栈与native任务栈是三个分项；未取得板配置/实测前，不宣称12 MiB总任务可运行，更不能宣称5～6 MiB已达标。
 
 函数级编译、持久 IR 外存和分阶段 arena 分区是后续方案；必须先证明跨函数符号、类型、优化及诊断引用的生命周期，不能直接按函数清空共享池。以上计量仅是 arena，规则解析堆、文件缓冲、临时登记节点和运行时开销另计。
