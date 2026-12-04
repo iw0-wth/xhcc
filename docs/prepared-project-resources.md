@@ -1,6 +1,6 @@
 # Prepared project resources
 
-Status: generic host fingerprinting and xhccm verification of prepositioned resources are implemented. A real MicroPython preparation and 140-object xhccm build with unchanged incremental verification has completed; the subsequent explicit internal firmware link and emulated runtime probes also passed. Complete producer input/profile binding and a repeatable project preparation entry remain pending. A generic host directory publisher is available below; it is not yet integrated with the MicroPython resource layout. Fine RAM optimization remains paused; application budgets follow [general project budgets](general-project-budgets.md).
+Status: generic host fingerprinting and xhccm verification of prepositioned resources are implemented. A real MicroPython preparation and 140-object xhccm build with unchanged incremental verification has completed; the subsequent explicit internal firmware link and emulated runtime probes also passed. A repeatable declared-profile shadow preparation entry and whole prepared-directory publication have now been tested with real producers, compilation and producer failure. Complete producer input/profile closure remains outside this evidence. Fine RAM optimization remains paused; application budgets follow [general project budgets](general-project-budgets.md).
 
 ## Separation of responsibilities
 
@@ -49,6 +49,22 @@ The tool validates bounded regular-file trees, copies a sibling candidate, check
 This is a serialized rollback transaction, not crash-atomic or safe for concurrent readers: there is a brief interval without a live directory. The caller must exclude readers/writers. Limits are 8192 files, 256 MiB and 511 UTF-8 bytes per relative path; symlink/reparse/special entries, case-colliding siblings and overlapping source/destination paths are rejected. It does not establish producer-failure safety until a project actually runs its producers outside live state and uses this publication boundary.
 
 Fifteen host tests cover success/new destinations, unchanged mtimes, copy/hash/rename failures, rollback failure, retained backups and cleanup warnings, boundaries and CLI reporting. Two real filesystem cases are skipped where the Windows host lacks symlink privilege or cannot create case collisions; corresponding applicable rejection checks remain covered.
+
+## Repeatable minimal-profile preparation entry
+
+```text
+python tools/prepare_micropython.py --config CONFIG.json --report EXTERNAL-REPORT.json
+```
+
+The strict schema-1 `minimal-mcu` config declares project_root, a safe relative BUILD name, source_paths (or source_input_list), source_directories, producer_inputs, package/module/toolchain files, make/python/gcc paths with expected version substrings, declared environment overrides and ordered cflags. Only declared environment overrides are recorded; other inherited environment is not claimed reproducible. The tool fixes CROSS=1, MCU-only, no frozen modules/compression/plugin, `HEADER_BUILD=BUILD/prepared/genhdr`, and requires the corresponding `-IBUILD/prepared` include path.
+
+It copies bounded declared source inputs into a disposable shadow with the same logical relative paths, expands declared source directories to immediate files and member directories, and runs the real four-header GNU/Python producer graph. It never copies an existing live generated tree into the producer. Tools and live declared inputs are SHA-pinned before and after; readonly installed tool executables may be hardlinked, while shadow copies remain independent. Source and identity snapshot mutation prevents publication.
+
+The complete `BUILD/prepared` directory contains genhdr, identity copies/profile and a manifest authored in the shadow using final logical path spelling. It is published through the rollback directory tool only after producer success and input/membership checks. Reports and producer stdout/stderr live outside the project. The tool does not execute the consumer compiler or discover exhaustive dependencies. The caller must serialize readers/writers.
+
+Real validation used an independent 8272-file / 43975808-byte tested-profile project and private packages. An initial installed-Python hardlink rejection and a plugin/g++ producer failure were retained, then fixed in the entry/config; final Miniconda preparation succeeded. The published manifest has 4087 records and 49 generated outputs; xhccm then compiled 140 targets and an unchanged invocation compiled zero. A deliberate clone-only makeqstrdata failure after output returned exit 7; preparation returned failure without publication. All 310 prepared files and 280 object/depfiles retained bytes and mtimes. During the script edit the old C gate correctly rejected stale input; after exact script restoration it verified successfully and another unchanged compile issued zero commands.
+
+These results use host pre/post pins and published snapshots for external packages/tools. The C gate checks snapshot bytes, not their live originals. The trusted consumer runner additionally compares actual private package hashes and ordered invocation/profile values before launch. Arbitrary direct CLI flags/live package or toolchain equality, exhaustive negative-lookup closure, crash-atomic publication and full upstream generator execution inside xhccm are not claimed.
 
 ## Remaining project-level binding and preparation
 
