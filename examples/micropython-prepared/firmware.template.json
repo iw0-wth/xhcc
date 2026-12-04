@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "object_targets": [
+    "build-xhccm-firmware/REPLACE_WITH_FULL_OBJECT_LIST.o"
+  ],
+  "runtime_objects": [
+    {
+      "path": "/ABS/PATH/RUNTIME/REPLACE_WITH_REAL_RUNTIME_MEMBER.o",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "producer": "REPLACE with actual runtime producer and version",
+      "license": "UNVERIFIED: replace with actual license and exception; verify corresponding-source obligations",
+      "provenance": "REPLACE with actual object origin and corresponding-source evidence"
+    }
+  ],
+  "linker_script": {
+    "path": "/ABS/PATH/PROJECT/ports/minimal/stm32f405-xhcc.ld",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "elf_target": "build-xhccm-firmware/firmware.elf",
+  "bin_target": "build-xhccm-firmware/firmware.bin",
+  "entry": "Reset_Handler"
+}

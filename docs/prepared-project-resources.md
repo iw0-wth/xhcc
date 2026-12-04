@@ -96,6 +96,18 @@ Real unified-entry validation used a new source-only clone, 235 private package 
 
 The fresh ELF path passed independent natural Reset→main and six REPL phases under the explicit simulator model. Parent report/config identity remained fixed throughout. This validates the unified host entry for the declared profile, not original Python/shell/DFU recipes inside xhccm or physical-board operation.
 
+## Configuration examples and repeat regression
+
+[Configuration templates](../examples/micropython-prepared/README.md) document the strict fields, path conventions and inventory responsibilities. They deliberately contain failing placeholders, partial input/object/runtime examples and zero digests; they are not a complete portable source closure or a working default runtime distribution. Replace them with audited identities and complete lists for the selected profile.
+
+```text
+python tools/test_micropython_firmware.py --config PREP.json --firmware-config LINK.json --wasmtime WASMTIME --report EXTERNAL.json
+```
+
+The regression driver calls the existing workflow twice and preserves child reports/logs. Preparation is explicit and applies only to the first call. It checks all BUILD files (bounded 30000 files/512 MiB) and requires the second call to execute zero compile/link commands with identical file set, SHA-256, bytes and mtime. Each stage independently flattens bounded ARM ELF32 PT_LOAD segments by physical address and compares the BIN. It does not run emulator probes.
+
+`--expect-fresh` requires initial compile commands equal to the declared object count and exactly two link commands; `--expect-objects N` additionally checks the declared count and enables the same fresh assertion. Neither deletes outputs. Use a new BUILD and matching configs when requesting freshness. Existing-build regression was actually run without these flags: both calls had zero compile/link commands, 594 files were unchanged, and the 527728-byte three-segment image at 0x08000000 matched BIN. Its report explicitly records fresh_requested=false and fresh_build_verified=false.
+
 ## Remaining project-level binding and preparation
 
 A generic resource manifest should be checked on every invocation before targets are treated as satisfied. It must bind ordered argv (including repeated defines/undefines and include order), configuration/environment, tool/package identity, scripts, source/header closure and membership, and output bytes. File count, path length and manifest size need explicit bounds; file hashing should stream rather than load entire input trees into RAM.

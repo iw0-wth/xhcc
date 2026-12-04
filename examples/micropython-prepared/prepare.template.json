@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "profile": "minimal-mcu",
+  "project_root": "/ABS/PATH/PROJECT",
+  "build": "build-xhccm-firmware",
+  "source_paths": [],
+  "source_input_list": "/ABS/PATH/INPUTS/source-inputs.list",
+  "source_directories": [
+    "ports/minimal",
+    "py",
+    "extmod",
+    "shared/libc",
+    "shared/readline",
+    "shared/runtime",
+    "tools"
+  ],
+  "producer_inputs": [
+    "ports/minimal/Makefile",
+    "py/mkenv.mk",
+    "py/py.mk",
+    "py/makeversionhdr.py",
+    "py/makeqstrdefs.py",
+    "py/makeqstrdata.py",
+    "py/makemoduledefs.py",
+    "py/make_root_pointers.py"
+  ],
+  "packages": [
+    "/ABS/PATH/packages/arm/package.ini",
+    "/ABS/PATH/packages/c/package.ini"
+  ],
+  "module": "/ABS/PATH/MODULE/xhccm.wasm",
+  "toolchain_inputs": [
+    "/ABS/PATH/TOOLCHAIN/arm-none-eabi/include/stdint.h"
+  ],
+  "tools": {
+    "make": {
+      "path": "/ABS/PATH/TOOLS/make",
+      "version": "GNU Make"
+    },
+    "python": {
+      "path": "/ABS/PATH/TOOLS/python",
+      "version": "Python"
+    },
+    "gcc": {
+      "path": "/ABS/PATH/TOOLS/arm-none-eabi-gcc",
+      "version": "arm-none-eabi"
+    }
+  },
+  "environment": {
+    "MICROPY_USE_COMPILER_PLUGIN": "none",
+    "MICROPY_GIT_TAG": "v1.30.0-preview.319.g32984f052c",
+    "MICROPY_GIT_HASH": "32984f052c5917cbf22d336a4316fa4b5cb2fe0b",
+    "SOURCE_DATE_EPOCH": "1795450454"
+  },
+  "cflags": [
+    "-DXHCC_MCU_ONLY=1",
+    "-DMICROPY_MIN_XHCC_STARTUP=1",
+    "-I.",
+    "-I../..",
+    "-I$(BUILD)/prepared",
+    "-Wall",
+    "-Werror",
+    "-std=c99",
+    "-mthumb",
+    "-mcpu=cortex-m4",
+    "-mfloat-abi=soft",
+    "-O0",
+    "-DNDEBUG"
+  ]
+}

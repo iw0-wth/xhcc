@@ -1,0 +1,13 @@
+ports/minimal/Makefile
+ports/minimal/main.c
+ports/minimal/mpconfigport.h
+ports/minimal/startup-xhcc.c
+ports/minimal/stm32f405-xhcc.ld
+py/mkenv.mk
+py/py.mk
+py/mkrules.mk
+py/makeversionhdr.py
+py/makeqstrdefs.py
+py/makeqstrdata.py
+py/makemoduledefs.py
+py/make_root_pointers.py
