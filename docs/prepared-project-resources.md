@@ -80,6 +80,22 @@ This host entry binds its own effective flags, module and live package files to 
 
 Real consumer-entry validation used a fresh tested-profile clone and 235 private package files: 49 resources were prepared, then 140 targets compiled through this entry with all objects byte-equal to the prior reference. A second invocation issued zero compiler commands. Eleven normal-entry negative cases rejected before process launch (flags/order, module/package declaration, targets and live module/package/source/producer bytes). An added source-directory member instead reached actual `--dry-run` C validation and failed its directory digest. All private changes were restored; 591 new BUILD files and 24971 declared old protected files retained bytes and mtimes. This is the declared tested-profile scope, not exhaustive whole-repository discovery.
 
+## Unified host firmware entry
+
+```text
+python tools/build_micropython_firmware.py --prepare --config PREP.json --firmware-config LINK.json --wasmtime WASMTIME --report EXTERNAL.json
+```
+
+`--prepare` explicitly runs the existing host producer entry; without it, published resources must already exist. The checked consumer then compiles the ordered objects, and a separate idempotent link-only Makefile invokes the internal linker in the same fixed module for ELF and BIN. This composes separate Wasmtime stage invocations; it does not claim one process runs Python or every original upstream recipe.
+
+Firmware schema 1 declares ordered BUILD-relative object targets, pinned runtime object records, a pinned linker script, BUILD-relative ELF/BIN names and optional literal entry symbol. Runtime producer/license/provenance metadata is retained without claiming verified corresponding source. Total object/runtime inputs are capped at 256. Runtime/script live hashes are checked before compilation and before/after linking; config/runtime identities are checked between stages. Normalized output and wrapper paths cannot overwrite declared inputs. Compile failure or missing objects prevents linking, and outputs require nonempty files with ELF magic for the ELF target.
+
+`--check-only` performs host preflight without wrapper/module execution. `--dry-run` runs the module's make -n stages, but needs existing objects for the link graph: compile dry-run does not create them. Neither accepts `--prepare`. The host checks the live module against prepared profile pins; the C gate checks the manifest and its published snapshots. Frozen NuttX no-replace/versioned-output workflows remain separate from this host incremental replacement workflow.
+
+Real unified-entry validation used a new source-only clone, 235 private package files, a fixed 66d33b module and eight explicitly pinned GCC runtime members. One `--prepare` invocation genuinely generated 49 resources, compiled 140 objects and invoked the internal linker twice for ELF/BIN. All objects and firmware bytes match the prior reference. A second invocation without preparation issued zero compile/link recipes and retained all new BUILD bytes and mtimes. Wrong runtime/script digests and an actual private runtime mutation were rejected before compilation, with build state preserved and the runtime restored.
+
+The fresh ELF path passed independent natural Reset→main and six REPL phases under the explicit simulator model. Parent report/config identity remained fixed throughout. This validates the unified host entry for the declared profile, not original Python/shell/DFU recipes inside xhccm or physical-board operation.
+
 ## Remaining project-level binding and preparation
 
 A generic resource manifest should be checked on every invocation before targets are treated as satisfied. It must bind ordered argv (including repeated defines/undefines and include order), configuration/environment, tool/package identity, scripts, source/header closure and membership, and output bytes. File count, path length and manifest size need explicit bounds; file hashing should stream rather than load entire input trees into RAM.
