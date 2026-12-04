@@ -67,7 +67,9 @@ attempt-20 进一步测试 4 MiB arena／7 MiB linear／ASM 1 MiB／code 256 KiB
 
 在其他参数不变时继续下探linear8 MiB（initial=max128页），完整target-all模块SHA2c6d6e224f09d85d4a957f7b7209215c1c18e6261da8581365f61539d22d2a83。新工程实际准备49资源、成功编译140对象并产140份.P，对象均与9 MiB参考相同；首次148输入内部ELF链接以`ELF link allocation failed`失败（统一入口exit1，542.481秒）。ELF/BIN均不存在；未执行BIN链接、增量或探针，未回退预算、删功能或外部补链接。9123旧保护文件不变。该失败是实际分配失败，不是已证明超过配置4 MiB请求cap；本次全应用堆峰未测。
 
-独立私有WASI分类探针（32 MiB linear，project相同限额，不是8 MiB全应用）重新执行baseline ELF、instrumented ELF/BIN，产物均与参考逐字节相同。ELF/BIN核心requested峰同为2735016字节，第二遍读取index25 compile.o时同刻组成：input139161＋sec90068＋sym623700＋names468407＋scriptIR62556＋text0＋image1351124；所有类别清理归零。新增测量本身另占300字节栈及21056字节静态布局，不称物理堆等同。ELF的stroff=527936，后续符号/字符串/节表尾部823188字节，是保完整输出的流式写出候选；script BIN潜在镜像差额823396字节。两者仍是下一步方案，未实施或验证节省。
+独立私有WASI分类探针（32 MiB linear，project相同限额，不是8 MiB全应用）重新执行baseline ELF、instrumented ELF/BIN，产物均与参考逐字节相同。ELF/BIN核心requested峰同为2735016字节，第二遍读取index25 compile.o时同刻组成：input139161＋sec90068＋sym623700＋names468407＋scriptIR62556＋text0＋image1351124；所有类别清理归零。新增测量本身另占300字节栈及21056字节静态布局，不称物理堆等同。ELF的stroff=527936，后续符号/字符串/节表尾部823188字节，是保完整输出的流式写出候选；script BIN潜在镜像差额823396字节。随后实现script ELF只驻留prefix，按旧顺序spool写全部strtab/symtab/shdr；script BIN只分配flatlen，其他路径功能保留。真实148输入独立复测ELF峰1911828字节（少823188）、BIN峰1911620字节（少823396），两产物逐字节同参考；core报告不含spool registry/stdio/文件系统开销。新专项4项、既有相关36项通过，含完整旧新bytes、18个失败/policy场景、总输出上限与零大小节。输出临时存储需完整ELF约1351124字节，不能把RAM减少说成无外存成本。
+
+新流式模块SHA6b5e1a496eebc8a0279bfd0cb021cd456773ba535233e51e4466bbb94b23c878（1087971字节），静态结束地址6036828（较前多320）。严格8 MiB新批次完成49准备、140编译和第一条148输入ELF链接，ELF字节同参考；第二条BIN内部链接仍发生未定位site的allocation failure，BIN不存在。统一入口exit1（393.744秒），未运行增量/探针，不回退预算或删功能。9121旧保护文件不变。本次证明ELF瓶颈已降低，但完整8 MiB尚未通过，下一步需测同进程保留堆/碎片而非只套独立核心峰。
 
 NuttX 锁定 WAMR 的普通 linear 路径会物理分配初始大小，并保留整份 Wasm 文件；classic/fast 的额外代码及metadata成本不同。10 MiB linear＋约1.084 MB模块文件＋native任务64 KiB＋解释器执行栈128 KiB，仅余约0.779 MiB至12 MiB，尚不包括其余元数据、WASI、文件系统与分配器开销。linear 内的C栈、WAMR执行栈与native任务栈是三个分项；未取得板配置/实测前，不宣称12 MiB总任务可运行，更不能宣称5～6 MiB已达标。
 

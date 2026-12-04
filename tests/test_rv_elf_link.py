@@ -33,11 +33,8 @@ HARNESS = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <errno.h>
-int fs_file_size(const char *p){FILE*f=fopen(p,"rb");long n;if(!f)return -1;fseek(f,0,SEEK_END);n=ftell(f);fclose(f);return (int)n;}
-int fs_read_file(const char*p,char*b,int cap){FILE*f=fopen(p,"rb");size_t n;if(!f)return -1;n=fread(b,1,(size_t)cap-1,f);b[n]=0;fclose(f);return (int)n;}
-int fs_write_file(const char*p,const unsigned char*b,int n){FILE*f=fopen(p,"wb");size_t done;int rc;if(!f)return -1;done=fwrite(b,1,(size_t)n,f);rc=fclose(f);return done==(size_t)n&&!rc?n:-1;}
-const char*fs_last_error(void){return strerror(errno);}
+/* Use the production file/spool adapter in a separate translation unit. */
+void ark_log(const char *format,...) { (void)format; }
 void diag_tool(int severity,const char*where,const char*message,const char*a,const char*b,const char*c,const char*d,const char*e,const char*f){(void)severity;(void)a;(void)b;(void)c;(void)d;(void)e;(void)f;fprintf(stderr,"%s: %s\n",where,message);}
 int main(int argc,char**argv){XhElfLinkOptions o;char err[512];int rc;if(argc<7)return 2;memset(&o,0,sizeof(o));o.output_path=argv[1];o.entry_name=argv[2];o.text_addr=(uint32_t)strtoul(argv[3],0,0);o.data_addr=(uint32_t)strtoul(argv[4],0,0);o.max_memory=(size_t)strtoul(argv[5],0,0);rc=xh_elf_link(XH_ELF_TARGET_RISCV32,(const char*const*)(argv+6),(unsigned)(argc-6),&o,err,sizeof(err));if(rc)fprintf(stderr,"link: %s\n",err);return rc?1:0;}
 '''
@@ -84,6 +81,7 @@ class RvElfLinkTests(unittest.TestCase):
                             'src/link/elf_link.c', 'src/link/elf_read.c',
                             'src/link/arm_elf_reloc.c', 'src/link/rv_elf_reloc.c',
                             'src/link/ld_script.c', 'src/backend/rules/relocation.c',
+                             'src/platform/wasi/flash_fs_host.c',
                             '-o', str(cls.out/'link.wasm')], cwd=ROOT,
                            capture_output=True, text=True, timeout=120)
         if p.returncode:

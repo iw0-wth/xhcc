@@ -37,27 +37,9 @@ HARNESS = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <errno.h>
-int fs_file_size(const char *p) {
-    FILE *f=fopen(p,"rb"); long n;
-    if(!f) return -1;
-    if(fseek(f,0,SEEK_END)) { fclose(f); return -1; }
-    n=ftell(f); fclose(f); return (int)n;
-}
-int fs_read_file(const char *p,char *b,int cap) {
-    FILE *f=fopen(p,"rb"); size_t n;
-    if(!f || cap<1) { if(f) fclose(f); return -1; }
-    n=fread(b,1,(size_t)cap-1,f); b[n]=0;
-    if(ferror(f)) { fclose(f); return -1; }
-    fclose(f); return (int)n;
-}
-int fs_write_file(const char *p,const unsigned char *b,int n) {
-    FILE *f=fopen(p,"wb"); size_t done; int rc;
-    if(!f) return -1;
-    done=fwrite(b,1,(size_t)n,f); rc=fclose(f);
-    return done==(size_t)n && !rc ? n : -1;
-}
-const char *fs_last_error(void) { return strerror(errno); }
+/* File and spool operations come from the production host adapter, compiled
+ * as a separate translation unit so core allocation meters stay core-only. */
+void ark_log(const char *format,...) { (void)format; }
 void diag_tool(int severity,const char *where,const char *message,
  const char *a,const char *b,const char *c,const char *d,const char *e,const char *f) {
     (void)severity;(void)a;(void)b;(void)c;(void)d;(void)e;(void)f;
@@ -132,7 +114,7 @@ class ElfLinkTests(unittest.TestCase):
                    '-Iinclude', '-include', 'include/xh_small.h',
                    str(source.relative_to(ROOT)), 'src/link/elf_link.c',
                    'src/link/elf_read.c', 'src/link/arm_elf_reloc.c', 'src/link/rv_elf_reloc.c', 'src/link/ld_script.c',
-                   'src/backend/rules/relocation.c', '-o',
+                   'src/backend/rules/relocation.c', 'src/platform/wasi/flash_fs_host.c', '-o',
                    str((OUT / 'link.wasm').relative_to(ROOT))]
         p = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)
         if p.returncode:

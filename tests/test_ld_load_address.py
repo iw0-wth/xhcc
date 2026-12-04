@@ -49,6 +49,7 @@ class LoadAddressTests(unittest.TestCase):
                  'src/link/elf_link.c', 'src/link/elf_read.c',
                  'src/link/arm_elf_reloc.c', 'src/link/rv_elf_reloc.c',
                  'src/link/ld_script.c', 'src/backend/rules/relocation.c',
+                  'src/platform/wasi/flash_fs_host.c',
                  '-o', OUT / 'link.wasm'])
         (OUT / 'input.s').write_text(ASM, encoding='ascii')
         cls.cmd([core.GNU / ('arm-none-eabi-as' + core.EXE), '-mcpu=cortex-m3',

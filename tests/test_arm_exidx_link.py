@@ -7,7 +7,7 @@ class ArmExidx(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
   OUT.mkdir(parents=True,exist_ok=True);(OUT/'harness.c').write_text(HARNESS)
-  cmd=[SDK/('bin/clang'+EXE),'--target=wasm32-wasip1','-std=c99','-O1','-Wall','-Wextra','-Werror','-fsanitize=undefined','-fsanitize-trap=all','-Iinclude','-include','include/xh_small.h',OUT/'harness.c','src/link/elf_link.c','src/link/elf_read.c','src/link/arm_elf_reloc.c','src/link/rv_elf_reloc.c','src/link/ld_script.c','src/backend/rules/relocation.c','-o',OUT/'link.wasm']
+  cmd=[SDK/('bin/clang'+EXE),'--target=wasm32-wasip1','-std=c99','-O1','-Wall','-Wextra','-Werror','-fsanitize=undefined','-fsanitize-trap=all','-Iinclude','-include','include/xh_small.h',OUT/'harness.c','src/link/elf_link.c','src/link/elf_read.c','src/link/arm_elf_reloc.c','src/link/rv_elf_reloc.c','src/link/ld_script.c','src/backend/rules/relocation.c','src/platform/wasi/flash_fs_host.c','-o',OUT/'link.wasm']
   p=subprocess.run(list(map(str,cmd)),cwd=ROOT,capture_output=True,text=True);assert p.returncode==0,p.stdout+p.stderr
  def obj(self,name):
   p=OUT/(name+'.s');o=p.with_suffix('.o')

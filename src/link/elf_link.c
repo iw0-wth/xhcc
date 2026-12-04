@@ -246,6 +246,7 @@ static int rv_reloc(Link *l,Obj *o,const XhElfView *v,unsigned relsec,const XhEl
         branch=r->type==16u || r->type==17u || r->type==18u || r->type==19u;
         if(branch && weak)return fail(l,"RV32 branch to undefined weak unsupported");
     }
+    if(r->offset>dst->size || width>dst->size-r->offset)return fail(l,"RV32 relocation range/encoding error (type %u)",(unsigned)r->type);
     if(xh_rv_elf_rela_apply(r->type,image+dst->off,dst->size,r->offset,&c))return fail(l,"RV32 relocation range/encoding error (type %u)",(unsigned)r->type);
     return 0;
 }
@@ -377,6 +378,102 @@ static void w32(unsigned char *p,uint32_t v){p[0]=(unsigned char)v;p[1]=(unsigne
 static void shdr(unsigned char *p,uint32_t name,uint32_t type,uint32_t flags,uint32_t addr,uint32_t off,uint32_t size,uint32_t link,uint32_t info,uint32_t align,uint32_t entsize) {
     w32(p,name);w32(p+4,type);w32(p+8,flags);w32(p+12,addr);w32(p+16,off);w32(p+20,size);w32(p+24,link);w32(p+28,info);w32(p+32,align);w32(p+36,entsize);
 }
+/* The same selection/resolution walk drives preflight, strings and records. */
+static int stream_symbols(Link *l,FsSpool *spool,unsigned mode,uint32_t start,
+                          uint32_t strsize,unsigned nsym,uint32_t commonidx,
+                          uint32_t *end,unsigned *count) {
+    unsigned pass,i,j,used=1;uint32_t cursor=start;
+    for(pass=0;pass<2;pass++)for(i=0;i<l->objects;i++)for(j=1;j<l->obj[i].ny;j++) {
+        Obj *o=&l->obj[i],*owner=o;Sym *s=&o->sym[j],*def=s;
+        uint32_t value=0,z;unsigned thumb,weak;uint16_t sh=0;unsigned char record[16];
+        if((s->bind!=0)!=(pass!=0))continue;
+        if(s->shndx && s->shndx<o->ns && !o->sec[s->shndx].out)continue;
+        if(s->winner>=0)def=symbol(l,(unsigned)s->winner,&owner);
+        if(!def->shndx && def->bind && l->script && !script_lookup(l,XH_LD_SYMBOL,o->names+s->name,&value))sh=XH_ELF_SHN_ABS;
+        if(def->shndx) {
+            if(def->shndx<owner->ns && !owner->sec[def->shndx].out)continue;
+            if(resolve(l,o->base+j,&value,&thumb,&weak))return -1;
+            if(def->shndx==XH_ELF_SHN_ABS)sh=XH_ELF_SHN_ABS;
+            else if(def->shndx==XH_ELF_SHN_COMMON)sh=(uint16_t)commonidx;
+            else sh=owner->sec[def->shndx].out;
+        }
+        z=(uint32_t)strlen(o->names+s->name)+1u;
+        if(cursor>strsize || z>strsize-cursor || used>=nsym)return fail(l,"ELF metadata budget exceeded");
+        if(mode==1 && fs_spool_append(spool,(const unsigned char *)o->names+s->name,z))return fail(l,"ELF output write failed: %s",fs_last_error());
+        if(mode==2) {
+            memset(record,0,sizeof(record));w32(record,cursor);w32(record+4,value);w32(record+8,def->size);
+            record[12]=(unsigned char)((s->bind<<4)|def->type);record[13]=s->other;w16(record+14,sh);
+            if(fs_spool_append(spool,record,sizeof(record)))return fail(l,"ELF output write failed: %s",fs_last_error());
+        }
+        cursor+=z;used++;
+    }
+    for(i=0;i<l->script->ir.symbol_count;i++) {
+        uint32_t z=(uint32_t)strlen(l->script->ir.symbols[i].name)+1u;unsigned char record[16];
+        if(cursor>strsize || z>strsize-cursor || used>=nsym)return fail(l,"ELF metadata budget exceeded");
+        if(mode==1 && fs_spool_append(spool,(const unsigned char *)l->script->ir.symbols[i].name,z))return fail(l,"ELF output write failed: %s",fs_last_error());
+        if(mode==2) {
+            memset(record,0,sizeof(record));w32(record,cursor);w32(record+4,l->script->value[i]);record[12]=16;w16(record+14,XH_ELF_SHN_ABS);
+            if(fs_spool_append(spool,record,sizeof(record)))return fail(l,"ELF output write failed: %s",fs_last_error());
+        }
+        cursor+=z;used++;
+    }
+    *end=cursor;*count=used;return 0;
+}
+static int stream_zeros(Link *l,FsSpool *spool,uint32_t count) {
+    unsigned char zero[40];memset(zero,0,sizeof(zero));
+    while(count){uint32_t n=count>sizeof(zero)?(uint32_t)sizeof(zero):count;if(fs_spool_append(spool,zero,n))return fail(l,"ELF output write failed: %s",fs_last_error());count-=n;}
+    return 0;
+}
+static int stream_metadata(Link *l,FsSpool *spool,const char *path,const unsigned char *image,uint32_t stroff,uint32_t strsize,
+                           uint32_t symoff,uint32_t shoff,uint32_t total,unsigned outsec,
+                           unsigned nsym,unsigned locals,uint32_t commonidx,
+                           uint32_t common_addr,uint32_t bssend) {
+    uint32_t cursor=1,start,end,commonname,symnameoff,strname;unsigned i,j,k,count,check;
+    unsigned char record[40];
+    for(i=0;i<l->objects;i++)for(j=1;j<l->obj[i].ns;j++) {
+        Obj *o=&l->obj[i];Sec *s=&o->sec[j];uint32_t z;if(!s->out)continue;
+        z=(uint32_t)strlen(o->names+s->name)+1u;
+        if(cursor>strsize || z>strsize-cursor)return fail(l,"ELF metadata budget exceeded");cursor+=z;
+    }
+    commonname=cursor;symnameoff=cursor+8u;strname=cursor+16u;
+    if(cursor>strsize || 24u>strsize-cursor)return fail(l,"ELF metadata budget exceeded");
+    start=cursor+24u;
+    if(stream_symbols(l,NULL,0,start,strsize,nsym,commonidx,&end,&count))return -1;
+    /* Preflight occurs before create, so malformed metadata never opens output. */
+    if(fs_spool_create(spool,NULL,path))return fail(l,"ELF output create failed: %s",fs_last_error());
+    if(fs_spool_append(spool,image,stroff))return fail(l,"ELF output write failed: %s",fs_last_error());
+    if(stream_zeros(l,spool,1))return -1;
+    for(i=0;i<l->objects;i++)for(j=1;j<l->obj[i].ns;j++) {
+        Obj *o=&l->obj[i];Sec *s=&o->sec[j];if(!s->out)continue;
+        if(fs_spool_append(spool,(const unsigned char *)o->names+s->name,(uint32_t)strlen(o->names+s->name)+1u))return fail(l,"ELF output write failed: %s",fs_last_error());
+    }
+    if(fs_spool_append(spool,(const unsigned char *)".common\0.symtab\0.strtab",24u))return fail(l,"ELF output write failed: %s",fs_last_error());
+    if(stream_symbols(l,spool,1,start,strsize,nsym,commonidx,&cursor,&check))return -1;
+    if(cursor!=end || check!=count)return fail(l,"ELF metadata traversal changed");
+    /* Includes the old fixed-name budget's spare byte and symoff alignment. */
+    if(stream_zeros(l,spool,symoff-stroff-cursor) || stream_zeros(l,spool,16))return -1;
+    if(stream_symbols(l,spool,2,start,strsize,nsym,commonidx,&cursor,&check))return -1;
+    if(cursor!=end || check!=count)return fail(l,"ELF metadata traversal changed");
+    if(stream_zeros(l,spool,(nsym-count)*16u))return -1;
+    if(spool->size!=shoff)return fail(l,"ELF metadata size mismatch");
+    for(k=0;k<outsec;k++) {
+        memset(record,0,sizeof(record));cursor=1;
+        /* Output numbering follows script patterns; object order differs. */
+        for(i=0;i<l->objects;i++)for(j=1;j<l->obj[i].ns;j++) {
+            Obj *o=&l->obj[i];Sec *s=&o->sec[j];if(!s->out)continue;
+            if(s->out==k)shdr(record,cursor,s->type,s->flags,s->addr,s->off,s->size,s->type==XH_ELF_SHT_ARM_EXIDX?o->sec[s->link].out:0u,0,s->align,s->type==XH_ELF_SHT_ARM_EXIDX?s->entsize:((s->type==14u || s->type==15u)?4u:0u));
+            cursor+=(uint32_t)strlen(o->names+s->name)+1u;
+        }
+        if(commonidx && k==commonidx)shdr(record,commonname,8,3,common_addr,l->script->groups[l->script->common_group].off,bssend-common_addr,0,0,1,0);
+        if(k==outsec-2u)shdr(record,symnameoff,2,0,0,symoff,nsym*16u,outsec-1u,locals,4,16);
+        if(k==outsec-1u)shdr(record,strname,3,0,0,stroff,strsize,0,0,1,0);
+        if(fs_spool_append(spool,record,sizeof(record)))return fail(l,"ELF output write failed: %s",fs_last_error());
+    }
+    if(spool->size!=total)return fail(l,"ELF metadata size mismatch");
+    if(fs_spool_finish(spool))return fail(l,"ELF output finish failed: %s",fs_last_error());
+    if(fs_spool_publish(spool,path))return fail(l,"ELF output publish failed: %s",fs_last_error());
+    return 0;
+}
 static uint32_t r32(const unsigned char *p) {return (uint32_t)p[0]|((uint32_t)p[1]<<8)|((uint32_t)p[2]<<16)|((uint32_t)p[3]<<24);}
 /* Fail closed rather than reorder already-relocated entries. Tables must form
  * one contiguous, function-address-ordered index; no GC or unwind synthesis. */
@@ -415,7 +512,7 @@ static int link_report(XhElfTarget target,const XhLinkTarget *model,const char *
     uint32_t text,data,lma,flashend,dataend,bssend,ramalign=1,flashsize,datasize,memsize;
     uint32_t dataoff,stroff,strsize=1,symoff,shoff,total,entry=0,common_addr;
     uint32_t symtabidx,strtabidx,commonidx=0,flatlen=0,flatbase=0,headerbytes=116,phnum=2;unsigned char *image=NULL;size_t imagebytes=0;
-    const char *entryname;
+    const char *entryname;FsSpool spool={0};
     memset(&l,0,sizeof(l));l.err=err;l.errcap=errcap;l.limit=XH_ELF_LINK_MAX_MEMORY;
     if(report)memset(report,0,sizeof(*report));
     l.target=target==XH_ELF_TARGET_ARM?&arm_target:target==XH_ELF_TARGET_RISCV32?&rv_target:NULL;
@@ -528,14 +625,29 @@ layout_ready:
         if(flatlen>XH_ELF_LINK_MAX_OUTPUT){fail(&l,"binary Flash LMA span exceeds output limit");goto done;}
         if(flatlen>imagebytes)imagebytes=flatlen;
     }
+    if(l.script)imagebytes=opt->output_format==1u?flatlen:stroff;
+    for(i=0;i<n;i++)for(j=1;j<l.obj[i].ns;j++) {
+        Sec *s=&l.obj[i].sec[j];if(!s->out)continue;
+        if(l.script) {
+            Group *g=&l.script->groups[s->group];uint32_t delta=s->addr-g->addr;
+            if(opt->output_format==1u)s->off=s->type==8u?0:s->lma-flatbase;
+            else if(plus(g->off,delta,&s->off))goto address_error;
+            if(s->type!=8u && s->size && (delta>g->filesz || s->size>g->filesz-delta)){fail(&l,"ELF input outside file-backed group");goto done;}
+        } else s->off=(s->flags&1u)?dataoff+(s->addr-data):116u+(s->addr-text);
+        /* Validate before any image pointer, including zero-length sections. */
+        if(s->type!=8u && s->size && (s->off>imagebytes || s->size>imagebytes-s->off)){fail(&l,"ELF section outside output image");goto done;}
+    }
+    if(l.script && opt->output_format==0u) {
+        if(headerbytes>stroff){fail(&l,"ELF headers outside output image");goto done;}
+        for(i=0;i<l.script->ir.section_count;i++){Group *g=&l.script->groups[i];if(g->off>stroff || g->filesz>stroff-g->off){fail(&l,"ELF group outside output image");goto done;}}
+    }
     image=(unsigned char *)take(&l,imagebytes);if(!image)goto done;memset(image,0,imagebytes);
-    for(i=0;i<n;i++)for(j=1;j<l.obj[i].ns;j++){Sec *s=&l.obj[i].sec[j];if(s->out)s->off=l.script?(opt->output_format==1u?(s->type==8u?0:s->lma-flatbase):l.script->groups[s->group].off+s->addr-l.script->groups[s->group].addr):((s->flags&1u)?dataoff+(s->addr-data):116u+(s->addr-text));}
     /* Pass two: no retained reader pointer survives the corresponding free. */
     for(i=0;i<n;i++) {
         Obj *o=&l.obj[i];XhElfView v;unsigned char *p;int len;
         p=load(&l,inputs[i],&len,&v);if(!p)goto done;
         if(len!=o->filelen || fingerprint(p,(size_t)len)!=o->fingerprint){fail(&l,"ELF input changed between passes");drop(&l,p,(size_t)len+1u);goto done;}
-        for(j=1;j<o->ns;j++){Sec *s=&o->sec[j];XhElfSection in;if(!s->out || s->type==8u)continue;xh_elf_section(&v,j,&in);memcpy(image+s->off,in.data,s->size);}
+        for(j=1;j<o->ns;j++){Sec *s=&o->sec[j];XhElfSection in;if(!s->out || s->type==8u || !s->size)continue;xh_elf_section(&v,j,&in);memcpy(image+s->off,in.data,s->size);}
         for(j=1;j<o->ns;j++) {
             XhElfSection r;uint32_t k;xh_elf_section(&v,j,&r);
             if(r.type==XH_ELF_SHT_RELA) {
@@ -553,6 +665,7 @@ layout_ready:
                 if(target->type==8u){fail(&l,"relocation into NOBITS unsupported");goto object_bad;}
                 if(resolve(&l,o->base+rel.symbol,&value,&thumb,&weak))goto object_bad;
                 if((rel.type==10u || rel.type==30u || rel.type==51u) && (weak || !thumb)){fail(&l,"branch requires defined Thumb FUNC symbol");goto object_bad;}
+                if(!target->size){fail(&l,"ARM relocation range/encoding error (type %u)",(unsigned)rel.type);goto object_bad;}
                 if(plus(target->addr,rel.offset,&place) || xh_arm_elf_rel_decode(rel.type,image+target->off,target->size,rel.offset,&a,&width) || xh_arm_elf_rel_apply(rel.type,image+target->off,target->size,rel.offset,value,place,thumb)){fail(&l,"ARM relocation range/encoding error (type %u)",(unsigned)rel.type);goto object_bad;}
             }
         }
@@ -566,6 +679,10 @@ object_bad:drop(&l,p,(size_t)len+1u);goto done;
     memcpy(image,"\177ELF\1\1\1",7);w16(image+16,2);w16(image+18,l.target->machine);w32(image+20,1);w32(image+24,entry);w32(image+28,52);w32(image+32,shoff);w32(image+36,l.target->flags);w16(image+40,52);w16(image+42,32);w16(image+44,phnum);w16(image+46,40);w16(image+48,outsec);w16(image+50,strtabidx);
     if(l.script){unsigned p=0;for(i=0;i<l.script->ir.section_count;i++)if(l.script->ir.sections[i].region!=XH_LD_NONE){Group *g=&l.script->groups[i];phdr(image+52u+p++*32u,g->off,g->addr,g->lma,g->filesz,g->size,g->flags);}}
     else {phdr(image+52,116,text,text,flashsize,flashsize,5);phdr(image+84,dataoff,data,lma,datasize,memsize,6);}
+    if(l.script) {
+        if(stream_metadata(&l,&spool,opt->output_path,image,stroff,strsize,symoff,shoff,total,outsec,nsym,locals,commonidx,common_addr,bssend))goto done;
+        result=0;goto done;
+    }
     {
         uint32_t cursor=1,symcursor=1,commonname,symnameoff,strname;
         for(i=0;i<n;i++)for(j=1;j<l.obj[i].ns;j++) {
@@ -613,6 +730,7 @@ write_output:
     result=0;goto done;
 address_error:fail(&l,"ELF address/size/alignment overflow");
 done:
+    fs_spool_destroy(&spool);
     drop(&l,image,imagebytes);
     drop(&l,l.script,sizeof(Script));
     for(i=0;i<n;i++){Obj *o=&l.obj[i];drop(&l,o->sec,o->secbytes);drop(&l,o->sym,o->symbytes);drop(&l,o->names,o->namebytes);}

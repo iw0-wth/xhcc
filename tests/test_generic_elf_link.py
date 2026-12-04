@@ -99,7 +99,8 @@ int main(int argc,char **argv){
                    '-Iinclude', '-include', 'include/xh_small.h', str(source.relative_to(ROOT)),
                    'src/link/elf_link.c', 'src/link/elf_read.c', 'src/link/link_target.c',
                    'src/link/linker_cli.c', 'src/link/arm_elf_reloc.c', 'src/link/rv_elf_reloc.c',
-                   'src/link/ld_script.c', 'src/backend/rules/relocation.c', '-o',
+                   'src/link/ld_script.c', 'src/backend/rules/relocation.c',
+                   'src/platform/wasi/flash_fs_host.c', '-o',
                    str((OUT/'link.wasm').relative_to(ROOT))]
         result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=120)
         if result.returncode: raise RuntimeError(result.stdout+result.stderr)
