@@ -63,6 +63,8 @@ attempt-20 进一步测试 4 MiB arena／7 MiB linear／ASM 1 MiB／code 256 KiB
 
 用户恢复 RAM 优化后的首个完整 xhccm 实验档为 arena4 MiB／linear10 MiB／ASM768 KiB／CODE128 KiB，project 链接上限与 make2 MiB 请求 cap 独立。PP legacy include 与 stream frames 按同步非重入合同共享完整工作区，输出缓冲独立，未转移到 heap。相同 native 对象测得 BSS 少109696字节、text多333字节；同参数 general xhccm Wasm map 静态结束地址20957084→20847644，净减109440字节，未把配置降档差额算入；生产128 KiB栈下 native/WASI 八项工作区情形及既有流式字节对照通过。新模块1084262字节，SHA d87a936ec1c76b05e23a29c2ab3380a6e66442f7f2d0b84596f71957e0f4d3b1，实际 map 静态结束地址6036508。新独立工程已用该固定模块实际完成准备、140对象与148输入ELF/BIN内部链接（588.293秒，exit0），全部对象与参考相同，BIN匹配独立PT_LOAD投影；无目标/语言/make/链接/资源检查删减，无预算回退。第二次无准备调用零编译/零链接，594个BUILD文件摘要/字节数/mtime及成员集合不变；新产物独立自然Reset→main与六阶段REPL通过，data8016/BSS2512的CPU写覆盖、LMA/VMA与清零检查正确。此结果仍不代表MCU已编译成功或总 PSRAM 达标。
 
+继续保持同一源码/全部功能与其他限额，仅将 linear10 MiB降至9 MiB，模块SHA d648dcb2d167fe0096db47b2b2fcbd4d22a813124b113ae2819957a131aee000（1084262字节，initial=max144页），静态结束地址仍6036508。新独立工程初次统一构建exit0（262.674秒），实际准备49资源、编译140对象并完成两条148输入内部ELF/BIN链接；对象和固件与10 MiB参考逐字节相同，BIN等于独立PT_LOAD投影。第二次无准备调用零编译/零链接，594个BUILD文件及成员集合不变，9123个旧保护文件不变；新产物独立自然Reset与六阶段REPL通过，data8016/BSS2512的CPU写覆盖、LMA/VMA与清零正确。仍为host工具与ARM仿真证据，非MCU/NuttX实测；本次未启用链接堆遥测，不沿用旧峰值充当新实测。
+
 NuttX 锁定 WAMR 的普通 linear 路径会物理分配初始大小，并保留整份 Wasm 文件；classic/fast 的额外代码及metadata成本不同。10 MiB linear＋约1.084 MB模块文件＋native任务64 KiB＋解释器执行栈128 KiB，仅余约0.779 MiB至12 MiB，尚不包括其余元数据、WASI、文件系统与分配器开销。linear 内的C栈、WAMR执行栈与native任务栈是三个分项；未取得板配置/实测前，不宣称12 MiB总任务可运行，更不能宣称5～6 MiB已达标。
 
 函数级编译、持久 IR 外存和分阶段 arena 分区是后续方案；必须先证明跨函数符号、类型、优化及诊断引用的生命周期，不能直接按函数清空共享池。以上计量仅是 arena，规则解析堆、文件缓冲、临时登记节点和运行时开销另计。
