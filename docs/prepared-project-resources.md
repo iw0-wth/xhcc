@@ -1,6 +1,6 @@
 # Prepared project resources
 
-Status: generic host fingerprinting and xhccm verification of prepositioned resources are implemented. A real MicroPython preparation and 140-object xhccm build with unchanged incremental verification has completed; complete producer input/profile binding and full firmware execution remain pending. No file-copy importer is implemented. Fine RAM optimization remains paused; application budgets follow [general project budgets](general-project-budgets.md).
+Status: generic host fingerprinting and xhccm verification of prepositioned resources are implemented. A real MicroPython preparation and 140-object xhccm build with unchanged incremental verification has completed; the subsequent explicit internal firmware link and emulated runtime probes also passed. Complete producer input/profile binding and a repeatable project preparation entry remain pending. A generic host directory publisher is available below; it is not yet integrated with the MicroPython resource layout. Fine RAM optimization remains paused; application budgets follow [general project budgets](general-project-budgets.md).
 
 ## Separation of responsibilities
 
@@ -39,6 +39,16 @@ The UTF-8 text format is `XHRESOURCES 1` followed by `kind<TAB>lowercase SHA256<
 Limits are 8192 records, 512 outputs, 512 directories, 8192 direct children per directory, 511-byte paths, 1 MiB manifest and 1 MiB live verifier requested heap (excluding libc overhead). Fixed I/O scratch adds less than 8 KiB stack. Independent caps need not be simultaneously attainable. LF/CRLF records are accepted; unknown records, malformed hashes, duplicate same-kind paths and unsupported paths fail. Absolute paths, backslashes and colons are not supported.
 
 Only verified `output` names become satisfied graph leaves, with changed=false and no generator/FORCE traversal, even under `-B`. Names match exactly; `./generated.h` is distinct from `generated.h`. Unlisted targets retain normal behavior. Phony/output conflicts diagnose on traversal before that target's recipe; a later conflict does not roll back earlier independent recipes. Validation itself never modifies files. Callers must keep the workspace exclusive after checking; the manifest is trusted author input, not an authenticated signature.
+
+## Generic directory publication
+
+`python tools/publish_resources.py --staging STAGED --destination LIVE [--report REPORT]` publishes one already prepared directory. The caller must first place resources and their manifest in that one state directory with correct final logical paths. This command neither runs producers nor validates or rewrites manifest contents, and the existing separate BUILD manifest/genhdr layout has not been migrated to it.
+
+The tool validates bounded regular-file trees, copies a sibling candidate, checks streamed SHA-256 values, and preserves old file mtime when bytes are equal. Changed files retain staging mtime. Only after candidate validation does it rename live to a backup and install the candidate. An installation error attempts rollback. If rollback also fails, the error explicitly reports where the old state remains and live may be absent; successful install with failed backup cleanup returns a warning and retained backup path. Candidate cleanup errors preserve the original failure and report retained temporary state.
+
+This is a serialized rollback transaction, not crash-atomic or safe for concurrent readers: there is a brief interval without a live directory. The caller must exclude readers/writers. Limits are 8192 files, 256 MiB and 511 UTF-8 bytes per relative path; symlink/reparse/special entries, case-colliding siblings and overlapping source/destination paths are rejected. It does not establish producer-failure safety until a project actually runs its producers outside live state and uses this publication boundary.
+
+Fifteen host tests cover success/new destinations, unchanged mtimes, copy/hash/rename failures, rollback failure, retained backups and cleanup warnings, boundaries and CLI reporting. Two real filesystem cases are skipped where the Windows host lacks symlink privilege or cannot create case collisions; corresponding applicable rejection checks remain covered.
 
 ## Remaining project-level binding and preparation
 
