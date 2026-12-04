@@ -14,6 +14,12 @@ EXE := .exe
 endif
 WASI_CC ?= $(WASI_SDK_PATH)/bin/clang$(EXE)
 BUDGET ?= general
+RUNTIME ?= host
+ifeq ($(RUNTIME),nuttx-13.1.1)
+RUNTIME_FLAGS := -DXH_NUTTX_13_1_1=1
+else ifneq ($(RUNTIME),host)
+$(error RUNTIME must be host or nuttx-13.1.1)
+endif
 ifeq ($(BUDGET),compact)
 MEMORY_BYTES ?= 4194304
 ARENA_BYTES ?= 1048576
@@ -53,8 +59,13 @@ else
 $(error BUDGET must be general, compact, or large)
 endif
 ROOT := $(CURDIR)
+ifeq ($(RUNTIME),nuttx-13.1.1)
+OUT ?= build/nopy/$(RUNTIME)/$(BUDGET)
+PUBLISH_DIR ?= build/wasm/dev/$(RUNTIME)/$(BUDGET)/all
+else
 OUT ?= $(if $(filter general,$(BUDGET)),build/nopy,build/nopy-$(BUDGET))
 PUBLISH_DIR ?= $(if $(filter general,$(BUDGET)),build/wasm,build/wasm/dev/$(BUDGET))
+endif
 rwildcard = $(foreach p,$(wildcard $(1)*),$(if $(wildcard $(p)/.),$(call rwildcard,$(p)/,$(2)),$(filter $(subst *,%,$(2)),$(p))))
 ALL_SRC := $(call rwildcard,src/,*.c) $(wildcard object/*.c)
 COMMON_SRC := $(filter-out src/stages/% src/make/% src/link/main.c,$(ALL_SRC))
@@ -64,6 +75,7 @@ LINK_SRC := src/link/main.c src/link/linker_cli.c src/link/link_target.c src/lin
 HEADERS := $(foreach suffix,*.h *.inc *.def,$(call rwildcard,include/,$(suffix)) $(call rwildcard,object/,$(suffix)) $(call rwildcard,src/,$(suffix)))
 SDK_HEADERS := $(foreach suffix,*.h *.inc *.def,$(call rwildcard,$(WASI_SDK_PATH)/share/wasi-sysroot/include/,$(suffix)) $(call rwildcard,$(WASI_SDK_PATH)/lib/clang/,$(suffix)))
 CFLAGS := -std=c99 -Oz -g0 -ffunction-sections -fdata-sections -include $(ROOT)/include/xh_small.h -I$(ROOT)/include -I$(ROOT)/object -DXH_TARGET=0 '-DXH_MODULE_TARGET="all"' -Wno-unused-value -Wno-incompatible-pointer-types --target=wasm32-wasip1 -mno-bulk-memory -mno-sign-ext -mno-nontrapping-fptoint -mno-simd128 -mno-atomics
+override CFLAGS += $(RUNTIME_FLAGS)
 CFLAGS += -DXH_MAKE_MEMORY=$(MAKE_MEMORY_BYTES) -DXH_BUILD_BUDGET_CLASS=$(BUDGET_CLASS) -DXH_BUILD_MEMORY_BYTES=$(MEMORY_BYTES) -DARK_POOL_SIZE=$(ARENA_BYTES) -DARK_ASM_BUF_SIZE=$(ASM_BYTES) -DARK_CODE_BUF_SIZE=$(CODE_BYTES) -DXH_ELF_LINK_MAX_OBJECTS=$(LINKER_OBJECTS) -DXH_ELF_LINK_MAX_SECTIONS=$(LINKER_SECTIONS) -DXH_ELF_LINK_MAX_SYMBOLS=$(LINKER_SYMBOLS) -DXH_ELF_LINK_MAX_NAMES=$(LINKER_NAMES) -DXH_ELF_LINK_MAX_MEMORY=$(LINKER_MEMORY) -DXH_ELF_LINK_MAX_OUTPUT=$(LINKER_OUTPUT)
 LDFLAGS := --target=wasm32-wasip1 -Wl,--gc-sections -Wl,-z,stack-size=131072 -Wl,--initial-memory=$(MEMORY_BYTES) -Wl,--max-memory=$(MEMORY_BYTES)
 LOWER := -Oz --signext-lowering --llvm-nontrapping-fptoint-lowering --llvm-memory-copy-fill-lowering --disable-reference-types --disable-multivalue --disable-extended-const --disable-bulk-memory --disable-bulk-memory-opt --disable-sign-ext --disable-nontrapping-float-to-int
@@ -76,6 +88,7 @@ LINK_PROFILE_FILE := $(PROFILE_DIR)/link.profile
 define COMPILE_PROFILE
 nopy.compile.v1
 budget=$(BUDGET)
+runtime=$(RUNTIME)
 cc=$(WASI_CC)
 sdk=$(WASI_SDK_PATH)
 flags=$(CFLAGS)
@@ -86,6 +99,7 @@ endef
 define LINK_PROFILE
 nopy.link.v1
 budget=$(BUDGET)
+runtime=$(RUNTIME)
 cc=$(WASI_CC)
 flags=$(LDFLAGS)
 wasm_opt=$(WASM_OPT)
@@ -108,12 +122,13 @@ LINK_OBJ := $(call obj,$(LINK_SRC))
 N_MACRO_SRC := src/driver.c src/core/compiler.c src/ir/ipo.c
 N_OBJ := $(filter-out $(call obj,$(N_MACRO_SRC)),$(call obj,$(NO_LINK_SRC))) $(addprefix $(OUT)/nolink/,$(addsuffix .o,$(basename $(N_MACRO_SRC))))
 M_DRIVER := $(OUT)/make-driver/src/driver.o
+publish = $(PUBLISH_DIR)/$(if $(filter nuttx-13.1.1,$(RUNTIME)),$(1)/)$(1).wasm
 .PHONY: all xhcc xhccm xhccn xhlinker
 all: xhcc xhccm xhccn xhlinker
-xhcc: $(PUBLISH_DIR)/xhcc.wasm
-xhccm: $(PUBLISH_DIR)/xhccm.wasm
-xhccn: $(PUBLISH_DIR)/xhccn.wasm
-xhlinker: $(PUBLISH_DIR)/xhlinker.wasm
+xhcc: $(call publish,xhcc)
+xhccm: $(call publish,xhccm)
+xhccn: $(call publish,xhccn)
+xhlinker: $(call publish,xhlinker)
 $(OUT)/common/%.o: %.c $(HEADERS) $(SDK_HEADERS) $(WASI_CC) $(COMPILE_PROFILE_FILE) Makefile.nopy
 	@mkdir -p "$(@D)"
 	"$(WASI_CC)" $(CFLAGS) -c "$(ROOT)/$<" -o "$@"
@@ -131,9 +146,12 @@ $(OUT)/$(1)/$(1).wasm: $(2) $(WASI_CC) $(WASM_OPT) $(WASM_VALIDATE) $(LINK_PROFI
 	"$(WASM_OPT)" "$$@" $(LOWER) -o "$$@.lowered"
 	"$(WASM_VALIDATE)" $(VALIDATE) "$$@.lowered"
 	mv "$$@.lowered" "$$@"
-$(PUBLISH_DIR)/$(1).wasm: $(OUT)/$(1)/$(1).wasm
+$(call publish,$(1)): $(OUT)/$(1)/$(1).wasm
 	@mkdir -p "$$(@D)"
 	cp "$$<" "$$@"
+ifeq ($(RUNTIME),nuttx-13.1.1)
+	@printf '{"schema":"xhcc.build-config.v1","runtime":"$(RUNTIME)","app":"$(1)","budget_preset":"$(BUDGET)","memory_bytes":$(MEMORY_BYTES),"output_policy":"no-replace","output_naming":"versioned-exclusive","compile_flags":["-DXH_NUTTX_13_1_1=1"],"artifact_sha256":"%s"}\n' "$$$$(sha256sum "$$@" | cut -d' ' -f1)" > "$$(@D)/build-config.json"
+endif
 endef
 $(eval $(call APP,xhcc,$(COMMON_OBJ)))
 $(eval $(call APP,xhccm,$(filter-out $(call obj,src/driver.c),$(COMMON_OBJ)) $(M_DRIVER) $(MAKE_OBJ)))

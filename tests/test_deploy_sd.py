@@ -68,10 +68,10 @@ class DeploySd(unittest.TestCase):
   with tempfile.TemporaryDirectory() as tmp:
    source,sd=self.fixture(Path(tmp));deployment.deploy(sd,source)
    data=json.loads((sd/'installation.json').read_text())
-   self.assertEqual(data['budget']['max_mib'],32)
+   self.assertEqual(data['budget']['max_mib'],32);self.assertEqual(data['runtime'],{'runtime':'host','required_environment':{},'output_naming':'replaceable'})
    self.assertEqual(data['budget']['applications']['xhcc.wasm']['maximum_bytes'],4*1024*1024)
    # Old v1 manifests without policy remain usable for managed updates.
-   del data['budget'];(sd/'installation.json').write_text(json.dumps(data));deployment.deploy(sd,source)
+   del data['budget'];del data['runtime'];(sd/'installation.json').write_text(json.dumps(data));deployment.deploy(sd,source)
  def test_explicit_flat_and_nested_build_directories(self):
   for nested in [False,True]:
    with self.subTest(nested=nested),tempfile.TemporaryDirectory() as tmp:

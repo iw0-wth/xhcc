@@ -28,14 +28,18 @@ int fs_file_size(const char *path);
 
 /* Write binary data to output file/Flash. Returns bytes written; -1 on failure.
  * path "-" means stdout (host) or callback (STM32).
- * WASI/host files use a same-directory exclusive temporary, then replacement
- * only after write/flush/close succeeds. Failure preserves an existing output;
- * atomic visibility depends on verified filesystem rename support, not crash durability.
- * XHCC_OUTPUT_POLICY unset or atomic-replace uses that platform replacement;
- * no-replace refuses an existing target before rename (EEXIST). no-replace
- * assumes one task exclusively owns output names: check+rename is NOT an atomic
- * concurrent no-replace operation. Use versioned outputs or verified host
- * publication on NuttX/FAT. Unknown/empty policy fails (EINVAL). This policy
+ * WASI/host files use a same-directory exclusive temporary, then publication
+ * only after write/flush/close succeeds. Failures before rename preserve an
+ * existing output. Rename failure preserves it only with verified VFS/filesystem
+ * support: NuttX 13.1.1 VFS can unlink the target before its rename fails.
+ * Atomic visibility also requires verified rename support, not crash durability.
+ * Normally XHCC_OUTPUT_POLICY unset or atomic-replace uses platform replacement.
+ * Builds defining XH_NUTTX_13_1_1 default to no-replace and reject atomic-replace
+ * (EINVAL). no-replace refuses an existing target before rename (EEXIST).
+ * It requires exclusive ownership of the output namespace through rename;
+ * check+rename is NOT an atomic concurrent no-replace operation. Use versioned
+ * output names or independent output directories with that exclusive ownership
+ * on frozen NuttX 13.1.1. Unknown/empty policy fails (EINVAL). This policy
  * applies equally to fs_spool_publish; it does not change stdout semantics.
  * Replacement creates a new file with 0666 filtered by umask; existing mode,
  * ownership and hard-link identity are not preserved. stdout cannot roll back.
@@ -44,7 +48,8 @@ int fs_write_file(const char *path, const unsigned char *data, int len);
 
 /* Bounded temporary storage used by the file frontend. No source-sized RAM.
  * Internal spools use XHCC_TMPDIR, or the current writable directory by default.
- * Publication spools always share the output directory for atomic rename.
+ * Publication spools share the output directory for same-filesystem rename;
+ * atomic visibility depends on the VFS/filesystem as described above.
  * create is exclusive (never overwrites a user file); append retries short
  * writes; finish flushes/closes before range reads or publication. Total size
  * is limited to INT_MAX bytes. destroy is required on every exit, including

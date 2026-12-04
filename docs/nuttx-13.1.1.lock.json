@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "nuttx_commit": "4268617f28ad0ed7e900a081ea1b33c9347458b3",
+  "nuttx_apps_commit": "3c772ea35b9245972e18999828f7b533e6fc57cc",
+  "wamr": {
+    "version": "8f86b37616f4fe52367b6b0ab05bc869ec403058",
+    "commit": "8f86b37616f4fe52367b6b0ab05bc869ec403058",
+    "reference_tag": "WAMR-2.1.0",
+    "archive_sha256": "ad056a6b7e97409c874e9bf25cdea30f248cdc708ab80845942df849a8781521",
+    "source_archive": "https://github.com/bytecodealliance/wasm-micro-runtime/archive/8f86b37616f4fe52367b6b0ab05bc869ec403058.zip",
+    "identity_source": "https://api.github.com/repos/bytecodealliance/wasm-micro-runtime/git/ref/tags/WAMR-2.1.0"
+  },
+  "output_policy": "no-replace",
+  "output_naming": "versioned-exclusive",
+  "recommended_budget": "compact",
+  "stack_bytes": 65536,
+  "validated": {
+    "local_nuttx_commit": true,
+    "local_apps_commit": true,
+    "board_runtime": false,
+    "wamr_build": false,
+    "memory_peak_on_nuttx": false
+  }
+}

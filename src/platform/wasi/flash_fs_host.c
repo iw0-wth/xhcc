@@ -35,10 +35,17 @@
 
 static unsigned long output_sequence;
 
-/* Rename provides visibility atomicity on supporting filesystems; no fsync or
- * crash/power-loss durability guarantee is made. Never unlink the destination. */
+/* Visibility atomicity requires verified VFS/filesystem rename support; no
+ * fsync or crash/power-loss durability guarantee is made. This adapter does not
+ * unlink the destination, but the NuttX 13.1.1 VFS can do so before rename fails. */
 static int replace_output(const char *temporary, const char *path) {
     const char *policy = getenv("XHCC_OUTPUT_POLICY");
+#ifdef XH_NUTTX_13_1_1
+    /* The frozen runtime cannot safely replace an existing output. Do not let
+     * an environment override re-enable its destructive overwrite path. */
+    if (!policy) policy = "no-replace";
+    if (strcmp(policy, "no-replace")) { errno = EINVAL; return -1; }
+#endif
     if (policy && strcmp(policy, "atomic-replace")) {
         if (strcmp(policy, "no-replace")) { errno = EINVAL; return -1; }
         /* This check is not atomic rename-noreplace. The deployment must give

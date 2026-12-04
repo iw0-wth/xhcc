@@ -61,7 +61,7 @@ def read_previous(root):
    result[key]=value
   return result
  data=json.loads(path.read_text(encoding='utf-8'),object_pairs_hook=unique)
- if not isinstance(data,dict) or not {'layout','files'}<=set(data) or set(data)-{'layout','files','budget'} or data['layout']!='xhcc.sd.v1' or not isinstance(data['files'],dict):raise ValueError('invalid installation manifest schema')
+ if not isinstance(data,dict) or not {'layout','files'}<=set(data) or set(data)-{'layout','files','budget','runtime'} or data['layout']!='xhcc.sd.v1' or not isinstance(data['files'],dict):raise ValueError('invalid installation manifest schema')
  previous=data['files'];folded=set()
  for name,entry in previous.items():
   destination(root,name)
@@ -70,7 +70,8 @@ def read_previous(root):
   if not isinstance(entry,dict) or set(entry)!={'bytes','sha256'} or type(entry['bytes']) is not int or entry['bytes']<0 or not isinstance(entry['sha256'],str) or not re.fullmatch('[0-9a-f]{64}',entry['sha256']):raise ValueError('invalid installation file metadata')
  return previous
 
-def source_files(root,build_dir=None,budget='general'):
+def source_files(root,build_dir=None,budget='general',runtime='host'):
+ if runtime=='nuttx-13.1.1' and build_dir is None:raise ValueError('NuttX runtime requires an explicit isolated --build-dir')
  files={};applications={}
  maximum=BUDGET_MAX_MIB[budget]
  directory=Path(build_dir) if build_dir is not None else root/'build/wasm'
@@ -82,6 +83,11 @@ def source_files(root,build_dir=None,budget='general'):
   if not path.is_file():raise ValueError(f'build {app} first: {path}')
   report=_wasm_audit.audit(path,max_mib=maximum)
   files[path.name]=path.read_bytes()
+  if runtime=='nuttx-13.1.1':
+   metadata_path=path.parent/'build-config.json'
+   if not metadata_path.is_file():raise ValueError(f'NuttX module metadata missing: {metadata_path}')
+   metadata=json.loads(metadata_path.read_text(encoding='utf-8'))
+   if not isinstance(metadata,dict) or metadata.get('schema')!='xhcc.build-config.v1' or metadata.get('runtime')!=runtime or metadata.get('app')!=app or metadata.get('output_policy')!='no-replace' or metadata.get('artifact_sha256')!=digest(files[path.name]) or '-DXH_NUTTX_13_1_1=1' not in metadata.get('compile_flags',[]):raise ValueError(f'NuttX module runtime/macro/hash metadata mismatch: {path}')
   applications[path.name]={'maximum_bytes':report['memories'][0]['maximum_bytes'],'sha256':digest(files[path.name])}
  for package in sorted((root/'packages').iterdir()):
   if not package.is_dir() or not (package/'package.ini').is_file():continue
@@ -91,6 +97,14 @@ def source_files(root,build_dir=None,budget='general'):
    if not path.is_file() or path.suffix.lower() in ('.wasm','.pyc') or '__pycache__' in path.parts:continue
    files['packages/'+path.relative_to(root/'packages').as_posix()]=path.read_bytes()
  for name,text in EXAMPLES.items():files['examples/make-demo/'+name]=text.encode('utf-8')
+ if runtime=='nuttx-13.1.1':
+  templates=root/'runtime'/runtime
+  if not templates.is_dir():raise ValueError(f'NuttX runtime templates missing: {templates}')
+  for path in sorted(templates.rglob('*')):
+   reject_links(path)
+   if path.is_file():files['runtime/'+runtime+'/'+path.relative_to(templates).as_posix()]=path.read_bytes()
+  lock=root/'docs/nuttx-13.1.1.lock.json'
+  files['runtime/'+runtime+'/runtime-lock.json']=lock.read_bytes()
  return files,{'preset':budget,'max_mib':maximum,'source':'deployment-cli-policy','applications':applications}
 
 def atomic_write(path,data):
@@ -105,11 +119,12 @@ def atomic_write(path,data):
    # temp is the exact regular file created by this invocation, in the checked parent.
    reject_links(temp);temp.unlink(missing_ok=True)
 
-def deploy(sd,source_root=ROOT,budget='general',build_dir=None):
+def deploy(sd,source_root=ROOT,budget='general',build_dir=None,runtime='host'):
+ if runtime not in ('host','nuttx-13.1.1'):raise ValueError(f'unknown runtime: {runtime}')
  if budget not in BUDGET_MAX_MIB:raise ValueError(f'unknown memory budget: {budget}')
  root=Path(os.path.abspath(sd));reject_links(root)
  if root.exists() and not root.is_dir():raise ValueError('SD root is not a directory')
- files,policy=source_files(Path(source_root).resolve(),build_dir,budget);previous=read_previous(root)
+ files,policy=source_files(Path(source_root).resolve(),build_dir,budget,runtime);previous=read_previous(root)
  folded=set()
  # Validate every new and stale target before the first mutation.
  for name in files:
@@ -132,7 +147,8 @@ def deploy(sd,source_root=ROOT,budget='general',build_dir=None):
   data=path.read_bytes();entry=previous[name]
   if len(data)==entry['bytes'] and digest(data)==entry['sha256']:path.unlink()
   else:preserved.append(name)
- atomic_write(root/'installation.json',(json.dumps({'layout':'xhcc.sd.v1','files':manifest,'budget':policy},indent=2)+'\n').encode('utf-8'))
+ runtime_config={'runtime':runtime,'required_environment':{'XHCC_OUTPUT_POLICY':'no-replace'} if runtime=='nuttx-13.1.1' else {},'output_naming':'versioned-exclusive' if runtime=='nuttx-13.1.1' else 'replaceable'}
+ atomic_write(root/'installation.json',(json.dumps({'layout':'xhcc.sd.v1','files':manifest,'budget':policy,'runtime':runtime_config},indent=2)+'\n').encode('utf-8'))
  return {'installed':len(manifest),'removed':stale,'preserved_modified':preserved}
 
 def main():
@@ -140,8 +156,9 @@ def main():
  parser.add_argument('--sd',type=Path,default=ROOT.parent/'sd/xhcc')
  parser.add_argument('--budget',choices=BUDGET_MAX_MIB,default='general',help='trusted maximum memory policy; does not require an exact module size')
  parser.add_argument('--build-dir',type=Path,help='Wasm directory (flat or app subdirectories); default: build/wasm')
+ parser.add_argument('--runtime',choices=['host','nuttx-13.1.1'],default='host')
  args=parser.parse_args()
- try:result=deploy(args.sd,budget=args.budget,build_dir=args.build_dir)
+ try:result=deploy(args.sd,budget=args.budget,build_dir=args.build_dir,runtime=args.runtime)
  except (ValueError,OSError,json.JSONDecodeError) as error:parser.exit(1,f'deploy_sd: {error}\n')
  print(f"Installed {result['installed']} managed files into {args.sd}; removed {len(result['removed'])} stale files; preserved {len(result['preserved_modified'])} modified stale files")
 if __name__=='__main__':main()

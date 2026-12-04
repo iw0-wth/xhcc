@@ -59,6 +59,10 @@ class ExpandedBuildPlan(unittest.TestCase):
    source=Path(tmp)/'source.c';source.write_text('int f(void){return 1;}');identity={'path':'fixture','sha256':'0','version':'fixture'}
    a=cachemodule.object_key(source,['-DARK_POOL_SIZE=1048576'],identity,'headers',{});b=cachemodule.object_key(source,['-DARK_POOL_SIZE=2097152'],identity,'headers',{});self.assertNotEqual(a,b)
    c=cachemodule.object_key(source,['-DARK_ASM_BUF_SIZE=131072'],identity,'headers',{});d=cachemodule.object_key(source,['-DARK_ASM_BUF_SIZE=524288'],identity,'headers',{});self.assertNotEqual(c,d)
+ def test_runtime_macro_changes_cache_identity(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   source=Path(tmp)/'source.c';source.write_text('int f(void){return 1;}');identity={'path':'fixture','sha256':'0','version':'fixture'}
+   host=cachemodule.object_key(source,[],identity,'headers',{});nuttx=cachemodule.object_key(source,['-DXH_NUTTX_13_1_1=1'],identity,'headers',{});self.assertNotEqual(host,nuttx)
 class BudgetPresets(unittest.TestCase):
  def plan(self,*args):
   import json
@@ -117,4 +121,7 @@ class NoPythonDependencies(unittest.TestCase):
     profile=(root/f'build/nopy-{budget}/profiles/compile.profile').read_text();self.assertIn('budget='+budget,profile);self.assertIn(f'-DARK_POOL_SIZE={arena}',profile)
     dry=subprocess.run([*base,'BUDGET='+budget,'-n'],cwd=root,env=env,capture_output=True,text=True);self.assertEqual(dry.returncode,0,dry.stdout+dry.stderr);self.assertIn('Nothing to be done',dry.stdout)
    run(['BUDGET=compact','OUT=build/nopy','CFLAGS=-DSECOND=1','LDFLAGS=--new-link-profile']);self.assertIn('budget=compact',stamp.read_text());self.assertEqual(production.read_bytes(),production_before)
+   run(['RUNTIME=nuttx-13.1.1','BUDGET=compact','CFLAGS=-DSECOND=1']);artifact=root/'build/wasm/dev/nuttx-13.1.1/compact/all/xhcc/xhcc.wasm';self.assertTrue(artifact.is_file());self.assertIn('-DXH_NUTTX_13_1_1=1',(root/'build/nopy/nuttx-13.1.1/compact/common/src/probe.o').read_text());self.assertEqual(production.read_bytes(),production_before)
+   import json,hashlib
+   metadata=json.loads((artifact.parent/'build-config.json').read_text());self.assertEqual(metadata['runtime'],'nuttx-13.1.1');self.assertEqual(metadata['artifact_sha256'],hashlib.sha256(artifact.read_bytes()).hexdigest())
 if __name__=='__main__':unittest.main()
