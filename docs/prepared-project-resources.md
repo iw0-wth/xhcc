@@ -66,6 +66,20 @@ Real validation used an independent 8272-file / 43975808-byte tested-profile pro
 
 These results use host pre/post pins and published snapshots for external packages/tools. The C gate checks snapshot bytes, not their live originals. The trusted consumer runner additionally compares actual private package hashes and ordered invocation/profile values before launch. Arbitrary direct CLI flags/live package or toolchain equality, exhaustive negative-lookup closure, crash-atomic publication and full upstream generator execution inside xhccm are not claimed.
 
+## Checked consumption entry
+
+```text
+python tools/run_prepared_micropython.py --config CONFIG.json --wasmtime WASMTIME --report EXTERNAL.json --targets-file targets.list
+```
+
+The consumer uses the same strict config as preparation and requires equality with the published profile (object field order is ignored, ordered arrays such as cflags are not). Before writing its BUILD-local wrapper or starting a process, it hashes every declared live host pin and checks published snapshot mappings/bytes, including source inputs, packages, toolchain files, tools and module. Commands are constructed from these values, not arbitrary extra compiler flags. Targets are explicit normalized relative names; option/assignment/shell injection is rejected. Targets files are bounded UTF-8 LF lists. Reports and sibling logs must be outside the project and must not overwrite declared inputs.
+
+`--check-only` performs host checks only, without a wrapper write or module launch. `--dry-run` actually starts fixed xhccm make `-n`, including C resource validation and graph parsing, and only prints recipes. Normal mode invokes the module and then rechecks live pins and the caller-selected runtime. The runtime SHA is recorded but is not pinned by the producer profile. Wrapper content is written only when different to preserve incremental behavior. Live changes detected after execution report failure; they cannot roll back already-written build artifacts. Readers/writers must still be serialized.
+
+This host entry binds its own effective flags, module and live package files to the trusted preparation profile. It does not add automatic profile enforcement to arbitrary direct C/WASI invocations, authenticate the author, discover an exhaustive dependency closure or make inherited undeclared environment reproducible.
+
+Real consumer-entry validation used a fresh tested-profile clone and 235 private package files: 49 resources were prepared, then 140 targets compiled through this entry with all objects byte-equal to the prior reference. A second invocation issued zero compiler commands. Eleven normal-entry negative cases rejected before process launch (flags/order, module/package declaration, targets and live module/package/source/producer bytes). An added source-directory member instead reached actual `--dry-run` C validation and failed its directory digest. All private changes were restored; 591 new BUILD files and 24971 declared old protected files retained bytes and mtimes. This is the declared tested-profile scope, not exhaustive whole-repository discovery.
+
 ## Remaining project-level binding and preparation
 
 A generic resource manifest should be checked on every invocation before targets are treated as satisfied. It must bind ordered argv (including repeated defines/undefines and include order), configuration/environment, tool/package identity, scripts, source/header closure and membership, and output bytes. File count, path length and manifest size need explicit bounds; file hashing should stream rather than load entire input trees into RAM.
