@@ -49,8 +49,11 @@
  * in AXI SRAM (0x24000000) on STM32H743. On host builds this is a no-op. */
 #ifndef XHCC
 static char          g_src[ARK_SRC_BUF_SIZE]   ARK_BUFFER_SECTION;
-#endif
 static char          g_asm[ARK_ASM_BUF_SIZE]   ARK_BUFFER_SECTION;
+#else
+/* Set only by a successful assembly workspace owner; PP never sees this lease. */
+static char         *g_asm;
+#endif
 static unsigned char g_code[ARK_CODE_BUF_SIZE] ARK_BUFFER_SECTION;
 
 /* Where those buffers ended up.  The STM32H743 target links .ark_buf into
@@ -61,7 +64,7 @@ static unsigned char g_code[ARK_CODE_BUF_SIZE] ARK_BUFFER_SECTION;
 unsigned long arkcc_buf_addr(void)
 {
 #ifdef XHCC
-    return (unsigned long)(void *)g_asm;
+    return (unsigned long)preproc_asm_address();
 #else
     return (unsigned long)(void *)g_src;
 #endif
@@ -2635,6 +2638,114 @@ static const char *g_scatter_owned = 0;
 static const char *g_ldscript_owned = 0;
 #endif
 
+static int compile_assembly_input_inner(const ArkOptions *opts) {
+    int asm_len;
+    int code_size;
+    const ArkBackend *be2;
+    char *asm_text;
+
+    be2 = opts->target ? ark_backend_find(opts->target) : ark_backend_default();
+    if (!be2) {
+        diag_tool(DIAG_SEV_ERROR, "arkcc", "unknown target %sq",
+                  opts->target ? opts->target : "(null)", 0,0,0,0,0);
+        return ARK_ERR_ARG;
+    }
+    mem_pool_reset();
+    asm_len = fs_read_file(opts->input_path, g_asm, ARK_ASM_BUF_SIZE);
+    /* Assembly-only unit: it has no .data/.bss of its own, and this path
+     * never reaches codegen_arm(), which is the only writer of the four
+     * window bounds.  Left alone they still hold the previous C file's
+     * window, so the object would claim RAM it never declared and -link
+     * would refuse it for having no patch site inside that window. */
+    {
+        extern void arm_reset_ram_window(void);
+        arm_reset_ram_window();
+    }
+    if (asm_len < 0) {
+        diag_tool(DIAG_SEV_ERROR, opts->input_path,
+                  "cannot read source file", 0,0,0,0,0,0);
+        return ARK_ERR_IO;
+    }
+    g_asm[asm_len] = 0;
+    asm_text = g_asm;
+
+    if (opts->emit_asm) {
+        /* -S mode: output assembly text as-is */
+        if (opts->output_path && !ark_streq(opts->output_path, "-") &&
+            !ark_streq(opts->output_path, "nul") && !ark_streq(opts->output_path, "NUL")) {
+            return write_text(opts->output_path, asm_text);
+        } else if (!opts->output_path ||
+                   ark_streq(opts->output_path, "-")) {
+            /* Write to stdout (fs_write_file handles the "-" path) */
+            if (fs_write_file("-", (const unsigned char *)asm_text, asm_len) != asm_len)
+                return ARK_ERR_IO;
+        }
+        return ARK_OK;
+    }
+
+    /* -c wants an object, where an undefined symbol becomes a relocation;
+     * a flat .bin must refuse one, because nothing will ever fill it in.
+     * Only the riscv32 backend reads this flag. */
+#if ARKCC_BACKEND_RISCV32
+    g_rv_obj_mode = opts->compile_only ? 1 : 0;
+#endif
+#if ARKCC_BACKEND_X86_64
+    g_x86_obj_mode = opts->compile_only ? 1 : 0;
+#endif
+    code_size = be2->assemble(asm_text, g_code, ARK_CODE_BUF_SIZE);
+    if (code_size < 0) {
+        diag_tool(DIAG_SEV_ERROR, opts->input_path, "assembly failed", 0,0,0,0,0,0);
+        return ARK_ERR_ASM;
+    }
+    /* -c on an assembly input used to be silently ignored and still
+     * produced a flat .bin, so the flag changed nothing. Emit a real
+     * ARKOBJ2 object now, using the same writer as the C front end. */
+    if (opts->compile_only) {
+        /* An assembly input has no IR to carry, so --obj-ir is refused
+         * rather than silently producing an object that claims a payload
+         * it cannot have (and --lto would then reject it, far from here). */
+        if (opts->obj_ir) {
+            diag_tool(DIAG_SEV_ERROR, opts->input_path,
+                      "--obj-ir needs a C source: an assembly input has no IR",
+                      0,0,0,0,0,0);
+            return ARK_ERR_ARG;
+        }
+        return write_ark_obj(be2, opts, asm_len, code_size, 0, 0);
+    }
+    if (be2->link) {
+        int rc = be2->link(g_code, code_size, 0);
+        if (rc < 0) return ARK_ERR_LINK;
+    }
+    if (opts->verbose) ark_log("[arkcc] assembled assembly input: %d bytes\n", code_size);
+    {
+        char outpath[512];
+        const char *target;
+        if (opts->output_path) {
+            target = opts->output_path;
+        } else {
+            if (derive_output(opts->input_path, outpath, sizeof(outpath), ".bin") != 0)
+                return ARK_ERR_ARG;
+            target = outpath;
+        }
+        return write_binary(target, g_code, code_size);
+    }
+}
+
+static int compile_assembly_input(const ArkOptions *opts) {
+#ifdef XHCC
+    char *buffer = preproc_asm_acquire();
+    int rc;
+    if (!buffer) return ARK_ERR_CODEGEN;
+    g_asm = buffer;
+    rc = compile_assembly_input_inner(opts);
+    g_asm = 0;
+    preproc_asm_release();
+    return rc;
+#else
+    return compile_assembly_input_inner(opts);
+#endif
+}
+
 int ark_compile(const ArkOptions *opts) {
     IrProgram *ir;
     const ArkBackend *be;
@@ -3616,98 +3727,7 @@ int ark_compile(const ArkOptions *opts) {
     /* Detect assembly input (.s / .S / .asm / .ASM): hand it straight to the
      * backend assembler and skip the whole frontend pipeline
      * (preproc -> lex -> parse -> sema -> irgen). */
-    if (is_asm_input(opts->input_path)) {
-        int asm_len;
-        int code_size;
-        const ArkBackend *be2;
-        char *asm_text;
-
-        be2 = opts->target ? ark_backend_find(opts->target) : ark_backend_default();
-        if (!be2) {
-            diag_tool(DIAG_SEV_ERROR, "arkcc", "unknown target %sq",
-                      opts->target ? opts->target : "(null)", 0,0,0,0,0);
-            return ARK_ERR_ARG;
-        }
-        mem_pool_reset();
-        asm_len = fs_read_file(opts->input_path, g_asm, ARK_ASM_BUF_SIZE);
-        /* Assembly-only unit: it has no .data/.bss of its own, and this path
-         * never reaches codegen_arm(), which is the only writer of the four
-         * window bounds.  Left alone they still hold the previous C file's
-         * window, so the object would claim RAM it never declared and -link
-         * would refuse it for having no patch site inside that window. */
-        {
-            extern void arm_reset_ram_window(void);
-            arm_reset_ram_window();
-        }
-        if (asm_len < 0) {
-            diag_tool(DIAG_SEV_ERROR, opts->input_path,
-                      "cannot read source file", 0,0,0,0,0,0);
-            return ARK_ERR_IO;
-        }
-        g_asm[asm_len] = 0;
-        asm_text = g_asm;
-
-        if (opts->emit_asm) {
-            /* -S mode: output assembly text as-is */
-            if (opts->output_path && !ark_streq(opts->output_path, "-") &&
-                !ark_streq(opts->output_path, "nul") && !ark_streq(opts->output_path, "NUL")) {
-                return write_text(opts->output_path, asm_text);
-            } else if (!opts->output_path ||
-                       ark_streq(opts->output_path, "-")) {
-                /* Write to stdout (fs_write_file handles the "-" path) */
-                if (fs_write_file("-", (const unsigned char *)asm_text, asm_len) != asm_len)
-                    return ARK_ERR_IO;
-            }
-            return ARK_OK;
-        }
-
-        /* -c wants an object, where an undefined symbol becomes a relocation;
-         * a flat .bin must refuse one, because nothing will ever fill it in.
-         * Only the riscv32 backend reads this flag. */
-#if ARKCC_BACKEND_RISCV32
-        g_rv_obj_mode = opts->compile_only ? 1 : 0;
-#endif
-#if ARKCC_BACKEND_X86_64
-        g_x86_obj_mode = opts->compile_only ? 1 : 0;
-#endif
-        code_size = be2->assemble(asm_text, g_code, ARK_CODE_BUF_SIZE);
-        if (code_size < 0) {
-            diag_tool(DIAG_SEV_ERROR, opts->input_path, "assembly failed", 0,0,0,0,0,0);
-            return ARK_ERR_ASM;
-        }
-        /* -c on an assembly input used to be silently ignored and still
-         * produced a flat .bin, so the flag changed nothing. Emit a real
-         * ARKOBJ2 object now, using the same writer as the C front end. */
-        if (opts->compile_only) {
-            /* An assembly input has no IR to carry, so --obj-ir is refused
-             * rather than silently producing an object that claims a payload
-             * it cannot have (and --lto would then reject it, far from here). */
-            if (opts->obj_ir) {
-                diag_tool(DIAG_SEV_ERROR, opts->input_path,
-                          "--obj-ir needs a C source: an assembly input has no IR",
-                          0,0,0,0,0,0);
-                return ARK_ERR_ARG;
-            }
-            return write_ark_obj(be2, opts, asm_len, code_size, 0, 0);
-        }
-        if (be2->link) {
-            int rc = be2->link(g_code, code_size, 0);
-            if (rc < 0) return ARK_ERR_LINK;
-        }
-        if (opts->verbose) ark_log("[arkcc] assembled assembly input: %d bytes\n", code_size);
-        {
-            char outpath[512];
-            const char *target;
-            if (opts->output_path) {
-                target = opts->output_path;
-            } else {
-                if (derive_output(opts->input_path, outpath, sizeof(outpath), ".bin") != 0)
-                    return ARK_ERR_ARG;
-                target = outpath;
-            }
-            return write_binary(target, g_code, code_size);
-        }
-    }
+    if (is_asm_input(opts->input_path)) return compile_assembly_input(opts);
 
     /* Bug M2: latch ARKCC_DUMP_SYMS into the ARM backend debug flag once at
      * startup so g_arm_dump_syms is actually populated. Previously the flag
@@ -3783,7 +3803,7 @@ int xh_backend_from_ir(const ArkOptions *opts,const char *ir_path){
  *
  * `ir` and `be` come from ark_frontend_unit(); the memory pool is untouched
  * here. */
-int ark_emit_program(const ArkOptions *opts, IrProgram *ir, const ArkBackend *be)
+static int emit_program_inner(const ArkOptions *opts, IrProgram *ir, const ArkBackend *be)
 {
     int asm_len;
     int code_size;
@@ -4079,6 +4099,23 @@ int ark_emit_program(const ArkOptions *opts, IrProgram *ir, const ArkBackend *be
         }
         return write_binary(target, g_code, code_size);
     }
+}
+
+/* A single owner releases the workspace after every inner return, including
+ * codegen/assembly/write failures and direct programmatic emission. */
+int ark_emit_program(const ArkOptions *opts, IrProgram *ir, const ArkBackend *be) {
+#ifdef XHCC
+    char *buffer = preproc_asm_acquire();
+    int rc;
+    if (!buffer) return ARK_ERR_CODEGEN;
+    g_asm = buffer;
+    rc = emit_program_inner(opts, ir, be);
+    g_asm = 0;
+    preproc_asm_release();
+    return rc;
+#else
+    return emit_program_inner(opts, ir, be);
+#endif
 }
 
 int ark_compile_and_run(const char *path) {

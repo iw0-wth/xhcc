@@ -125,12 +125,14 @@ typedef struct PpStreamFrame {
     uint16_t splice_positions[1024];
 } PpStreamFrame;
 #ifdef XHCC
-/* Exactly one synchronous public preprocessing call owns this workspace.
- * Keep every depth slot in both modes; neither macros nor output borrow it.
+/* Preprocessing and an explicit assembly lease are mutually exclusive.
+ * The union preserves every PP depth slot even when ASM is smaller than PP.
+ * Neither persistent macro storage nor memory output borrow this workspace.
  * Retain the legacy section placement for board linker scripts. */
 static union {
     char legacy[PP_MAX_INC_DEPTH][PP_INC_BUF];
     PpStreamFrame frames[PP_MAX_INC_DEPTH + 1];
+    char assembly[ARK_ASM_BUF_SIZE];
 } pp_workspace ARK_BUFFER_SECTION;
 #define g_inc_bufs pp_workspace.legacy
 #define pp_stream_frames pp_workspace.frames
@@ -142,13 +144,39 @@ static PpStreamFrame pp_stream_frames[PP_MAX_INC_DEPTH + 1];
  * Diagnostic callbacks can themselves attempt reentry: report only once while
  * reporting a rejection, without changing the active preprocessing state. */
 static int pp_busy, pp_busy_diagnosing;
+#ifdef XHCC
+static int pp_asm_owned;
+uintptr_t preproc_asm_address(void) {
+    return (uintptr_t)(void *)pp_workspace.assembly;
+}
+char *preproc_asm_acquire(void) {
+    if (pp_busy || pp_asm_owned) {
+        if (!pp_busy_diagnosing) {
+            pp_busy_diagnosing = 1;
+            diag_tool(DIAG_SEV_ERROR, "preprocessor",
+                      "assembly workspace requested while workspace is active", 0,0,0,0,0,0);
+            pp_busy_diagnosing = 0;
+        }
+        return 0;
+    }
+    pp_asm_owned = 1;
+    return pp_workspace.assembly;
+}
+void preproc_asm_release(void) {
+    pp_asm_owned = 0;
+}
+#endif
 static char pp_busy_empty[1];
 static int pp_reject_busy(void) {
+#ifdef XHCC
+    if (!pp_busy && !pp_asm_owned) return 0;
+#else
     if (!pp_busy) return 0;
+#endif
     if (!pp_busy_diagnosing) {
         pp_busy_diagnosing = 1;
         diag_tool(DIAG_SEV_ERROR, "preprocessor",
-                  "preprocessor API called during active preprocessing", 0, 0, 0, 0, 0, 0);
+                  "preprocessor API called while workspace is active", 0, 0, 0, 0, 0, 0);
         pp_busy_diagnosing = 0;
     }
     return 1;

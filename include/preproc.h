@@ -19,6 +19,17 @@
 void preproc_reset(void);
 void preproc_add_include_dir(const char *dir);
 #ifdef XHCC
+/* Exclusive synchronous lease of the preprocessing workspace for assembly.
+ * Returns NULL (and diagnoses) during preprocessing or an existing lease.
+ * The caller must check before writing and release on every normal/error exit.
+ * While leased, preprocessing entries and reset reject calls. No concurrency,
+ * recursive compiler calls, or pool rewinds from callbacks are supported.
+ * Only a successful acquirer may release; callbacks must not release its lease.
+ * The capacity is ARK_ASM_BUF_SIZE; persistent PP output/pool are independent. */
+char *preproc_asm_acquire(void);
+void preproc_asm_release(void);
+/* Address reporting only: does not acquire a lease or permit buffer access. */
+uintptr_t preproc_asm_address(void);
 /* Explicit external engine identity, with the public scalar32 data model.
  * Borrowed strings live through the synchronous preprocessing call. */
 void preproc_set_program_target(const char *target, const char *cpu);
