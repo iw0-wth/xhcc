@@ -11,7 +11,7 @@
 - 外部模板、语义选择、编码、重定位、目标/CPU 描述和有界 ABI 计划已被实际消费者使用。所有后端都有真实外部规则路径，但仍有目标政策留在 C 中。
 - AMD64 可选 ABI 计划支持已认证的标量、若干小整数/浮点/混合结构和明确的 16 字节双字段布局；具体范围见 [ABI 合同](abi-plan-ir-v2.md)。不是完整 SysV 聚合 ABI。
 - make 支持工具/变量注入、目标与模式变量、依赖文件、增量构建等有界子集。具体语法见 [make 范围](make-subset.md)，不运行 shell，不是完整 GNU make。
-- 模拟 SD 部署、直接编译、make、增量重建、CC 切换与资源哈希验证已接入；四个 Wasm 线性内存上限均为 4 MiB。
+- 模拟 SD 部署、直接编译、make、增量重建、CC 切换与资源哈希验证已接入；默认 general 四个 Wasm 线性内存初始/上限均为 32 MiB，compact 保留 4 MiB；NuttX 13.1.1 使用独立冻结档及 no-replace 约束。
 - 真实 IR 重载执行、计划布局/函数源签名检查、诊断 pragma 的 TU 隔离和 arena 峰值统计修复均有独立回归。
 - 新增[语言中立 IR core v1](ir-core-v1.md)：独立类型/操作码、校验与编码，非 C 合成程序经现有后端执行验证。当前只覆盖 straight-line i32/u32 子集，五个现有引擎的整数 IR_BINARY 消费者已接入显式中立操作码边界；旧 IR 的 C Type/token 依赖尚未全部迁移。
 - 第三方程序包已经以固定宿主验证两个实验 ISA、各两种 CPU 的受限 C 编译；专用 xhlinker 按外部描述和重定位规则输出 ELF/binary，真实跨对象执行通过。旧原生后端全面迁移和完整 C/ABI 仍未完成。
@@ -29,7 +29,7 @@ arkcc 有 legacy 内置链接器；xhcc/xhccm 保留私有对象链接、部分�
 | --- | --- | --- |
 | P0 最高优先 | [第三方架构级引擎](third-party-engine-v1-plan.md) | 完成独立引擎合同、中立函数 IR、通用对象出口及受限引擎程序执行。最终以同一宿主 Wasm 仅增加外部包支持新 ISA 子集验收；源码 SDK 与配置模板均不能替代此条件 |
 | P1 | [PC make＋xhcc 工程回归](micropython-mcu-build-plan.md) | 新引擎通路接入后重新验证全对象、ELF/BIN、增量和 REPL。原仓库只读，实际操作仅在 SD 完整副本 |
-| 暂停精细优化 | 编译任务 RAM | 已完成多项生命周期优化并以 4 MiB arena／7 MiB linear 跑通固定 MicroPython profile；不代表总任务 5～6 MiB。用户要求暂停继续压缩，改用[通用预算档位](general-project-budgets.md)：general32 MiB，compact4 MiB，large64 MiB；估算和实测分列 |
+| 当前恢复优化 | 12 MiB PSRAM 内运行，尽量压至5～6 MiB | 旧4 MiB arena／7 MiB linear只验证xhccn固定MicroPython编译；完整xhccm make/内部链接另计共存堆。用户现恢复优化，先测4 MiB arena／10 MiB linear小档及固定缓冲复用；WAMR模块文件、执行栈、native任务栈和metadata另计，不能把linear或arena当总任务。保留[桌面预算档位](general-project-budgets.md) |
 | 当前推进 | xhccm 完整编译 MicroPython | 真实宿主producer生成49资源；[受检资源门](prepared-project-resources.md)后由xhccm实际编译140个ARM对象并与参考逐字节相同，不变输入增量0编译/329文件摘要与mtime不变。首编清单后补2头，22外部producer头仍仅宿主绑定。同一xhccm内部148输入ELF/BIN链接、自然Reset/六阶段REPL及零配方链接增量均通过；独立副本8项过期反例通过，真实再生后仅main.o重编且marker=17，再次零编译；可重复minimal准备入口已接入shadow producer/统一prepared发布，真实生成失败保留310资源文件与280对象依赖；新布局140编译及零变化增量通过。受检消费入口已绑定声明配置、有序flags、live模块/包/输入并通过140编译及拒绝反例；统一固件入口已实际完成prepare→140编译→内部148输入ELF/BIN→自然Reset/六阶段REPL，第二调用零编译/链接，运行库/脚本负例通过；配置模板与两次构建回归驱动已加入，实际594文件零操作回归及ELF/BIN独立核对通过；穷尽producer/负查找闭包、真实板端及更广profile仍未证明 |
 | 已验证，持续维护 | 原子输出、make 重复依赖和 RV32 系统指令外置 | 本批故障注入、GNU 行为对照、规则变体同 SHA 执行、完整回归及 SD 测试均通过；不代表完整 GNU make 或完整目标 ISA |
 | 已实现首版，继续扩展 | [ARM/RV32 共享标准 ELF 链接器](elf-linker-first-stage.md) | 显式对象、符号解析、受检脚本布局、ARM REL/RV32 RELA、ET_EXEC/binary 已接入；后续扩展目标/重定位/归档/运行库及脚本语法，各项单独验收 |

@@ -124,6 +124,35 @@ typedef struct PpStreamFrame {
     int splice_count, spliced;
     uint16_t splice_positions[1024];
 } PpStreamFrame;
+#ifdef XHCC
+/* Exactly one synchronous public preprocessing call owns this workspace.
+ * Keep every depth slot in both modes; neither macros nor output borrow it.
+ * Retain the legacy section placement for board linker scripts. */
+static union {
+    char legacy[PP_MAX_INC_DEPTH][PP_INC_BUF];
+    PpStreamFrame frames[PP_MAX_INC_DEPTH + 1];
+} pp_workspace ARK_BUFFER_SECTION;
+#define g_inc_bufs pp_workspace.legacy
+#define pp_stream_frames pp_workspace.frames
+#else
+static char g_inc_bufs[PP_MAX_INC_DEPTH][PP_INC_BUF] ARK_BUFFER_SECTION;
+static PpStreamFrame pp_stream_frames[PP_MAX_INC_DEPTH + 1];
+#endif
+/* This is a synchronous recursion guard, not a thread synchronization lock.
+ * Diagnostic callbacks can themselves attempt reentry: report only once while
+ * reporting a rejection, without changing the active preprocessing state. */
+static int pp_busy, pp_busy_diagnosing;
+static char pp_busy_empty[1];
+static int pp_reject_busy(void) {
+    if (!pp_busy) return 0;
+    if (!pp_busy_diagnosing) {
+        pp_busy_diagnosing = 1;
+        diag_tool(DIAG_SEV_ERROR, "preprocessor",
+                  "preprocessor API called during active preprocessing", 0, 0, 0, 0, 0, 0);
+        pp_busy_diagnosing = 0;
+    }
+    return 1;
+}
 static int pp_stream_mode, pp_stream_failed;
 static XhPpSink pp_stream_sink;
 static void *pp_stream_context;
@@ -137,7 +166,6 @@ static int pp_stream_flush(void) {
     if(pp_stream_sink(pp_stream_context,pp_stream_output,pp_stream_output_length)<0){pp_stream_failed=1;return -1;}
     pp_stream_output_length=0;return 0;
 }
-static PpStreamFrame pp_stream_frames[PP_MAX_INC_DEPTH + 1];
 static PpStreamFrame *pp_stream_current;
 static int pp_stream_emit(const char *data, int length) {
     if (pp_stream_failed) return -1;
@@ -200,10 +228,6 @@ int preproc_write_macros(const char *path) {
 }
 #endif
 static int    g_inc_depth;
-/* Per-depth include file content buffers (kept out of the memory pool so many
- * #include directives don't exhaust the bump allocator). Indexed by g_inc_depth.
- * Placed in .ark_buf section so the linker can put them in AXI SRAM on STM32H743. */
-static char   g_inc_bufs[PP_MAX_INC_DEPTH][PP_INC_BUF] ARK_BUFFER_SECTION;
 static const char *g_inc_dirs[PP_MAX_INC_DIRS];
 static int    g_inc_dir_count;
 #ifdef XHCC
@@ -584,6 +608,7 @@ static void emit_int(char *buf, int *plen, int cap, int v) {
 }
 
 void preproc_reset(void) {
+    if (pp_reject_busy()) return;
     pp_stream_failed = 0;
     pp_guard_count = 0;
     g_macros = 0;
@@ -2574,6 +2599,7 @@ static const char *const *xh_forced_files;
 static int xh_forced_count;
 char *preproc_process_forced(const char *src, const char *const *files, int count) {
     char *result;
+    if (pp_reject_busy()) return pp_busy_empty;
     xh_forced_files = files; xh_forced_count = count;
     result = preproc_process(src);
     xh_forced_files = 0; xh_forced_count = 0;
@@ -2801,6 +2827,8 @@ char *preproc_process(const char *src) {
     char *out = out_buf;
     int out_len = 0;
     const char *src_ptr = src;
+    if (pp_reject_busy()) return pp_busy_empty;
+    pp_busy = 1;
 #if ARKCC_FEATURE_TRIGRAPH
     /* Apply trigraph translation in place before line-continuation joining.
      * The in-place pass is safe because every trigraph collapses 3 input
@@ -2812,7 +2840,7 @@ char *preproc_process(const char *src) {
         src_ptr = src;
     }
 #endif
-    if(pp_initialize()<0){out[0]=0;return out;}
+    if(pp_initialize()<0){out[0]=0;goto done;}
 #if ARKCC_FEATURE_EOF_NL_WARN
     pp_check_final_newline(src_ptr,0);
 #endif
@@ -2828,7 +2856,7 @@ char *preproc_process(const char *src) {
             for (pi = 0; path[pi]; ++pi) {
                 if (path[pi] == '"' || path[pi] == '\n' || path[pi] == '\r' || n >= 1018) {
                     pp_diag_msg(1, 1, DIAG_SEV_ERROR, "invalid forced include path", 0, 0);
-                    out[0] = 0; return out;
+                    out[0] = 0; goto done;
                 }
                 directive[n++] = path[pi] == '\\' ? '/' : path[pi];
             }
@@ -2841,6 +2869,8 @@ char *preproc_process(const char *src) {
 #endif
     if (!pp_stream_mode) process(src_ptr, out, &out_len, PP_BUF_SIZE - 1, 1);
     out[out_len] = 0;
+done:
+    pp_busy = 0;
     return out;
 }
 
@@ -2907,7 +2937,9 @@ int preproc_stream_file(const char *path, const char *const *forced_files,
                         int forced_count, XhPpSink sink, void *context,
                         XhPpMap map, void *map_context) {
     int i,n=0,result;
+    if (pp_reject_busy()) return -1;
     if(!path || !sink || forced_count<0) return -1;
+    pp_busy=1;
     pp_guard_count=0;
     pp_stream_mode=1; pp_stream_failed=0;pp_stream_emitted=0;pp_stream_output_length=0;
     pp_stream_sink=sink;pp_stream_context=context;
@@ -2929,5 +2961,6 @@ int preproc_stream_file(const char *path, const char *const *forced_files,
     pp_stream_mode=0;pp_stream_sink=0;pp_stream_context=0;
     pp_stream_map=0;pp_stream_map_context=0;pp_stream_current=0;
     g_rescan_gen=-1;
+    pp_busy=0;
     return result;
 }

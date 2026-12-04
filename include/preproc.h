@@ -9,6 +9,12 @@
 #include "common.h"
 #include "xh_pp_stream.h"
 
+/* Process-global, synchronous, single-threaded API. Sink/map, source I/O and
+ * diagnostic callbacks must not call any preprocessor API or rewind its pool.
+ * Processing entries and reset reject recursive calls with a diagnostic;
+ * other mutators remain subject to the caller contract (define/undef are also
+ * used internally during ordinary preprocessing).
+ * Reset before each translation unit, including after errors and pool rewind. */
 /* Add extra search paths (reset before each compile). */
 void preproc_reset(void);
 void preproc_add_include_dir(const char *dir);
@@ -47,7 +53,11 @@ void preproc_set_target(const char *backend_name);
 void preproc_define(const char *name, const char *body);
 void preproc_undef(const char *name);
 
-/* Take raw source code, return the expanded string (from memory pool). */
+/* Return expanded text in an independent static buffer, valid until the next
+ * accepted memory preprocessing call; streaming does not overwrite its bytes.
+ * Macro/dependency storage still follows the pool/reset lifetime above.
+ * Recursive processing returns an independent empty string and diagnoses the
+ * rejected call without modifying the active output or forced-include list. */
 char *preproc_process(const char *src);
 #ifdef XHCC
 char *preproc_process_forced(const char *src, const char *const *files, int count);
