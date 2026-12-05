@@ -4,7 +4,7 @@
 
 ## 配置和构建
 
-[nuttx.config](nuttx.config) 是配置片段，不是板级 defconfig。用户尚未指定板，本地 NuttX 没有 `.config`。选择实际板配置后手工合并、通过 Kconfig 解析依赖并检查最终 `.config`，再编译。不能把片段当成完整可启动配置。13.1.1 没有 `CONFIG_FS_IOCTL_FILEPATH`，不要从新版本复制该项。
+[nuttx.config](nuttx.config) 是配置片段，不是板级 defconfig。原冻结树 `nuttx/nuttx` 没有 `.config`；另一个有用户改动的 `nuttx_bk7258/nuttx` 板树包含 13.1.1 基线，并提供 T5AI-Core 的 AP WAMR 配置。只读核查时活动配置为 CP_NET、非 AP，WAMR 关闭；AP 配置的 16 MiB PSRAM 分配为 CP 4 MiB、AP 12 MiB。配置存在不证明板测或实际可用峰值，不能在用户的活动 CP 树直接运行会 clean/替换配置的板构建脚本。应在独立构建环境核对配置与依赖，再编译。不能把本片段当成完整可启动配置。13.1.1 没有 `CONFIG_FS_IOCTL_FILEPATH`，不要从新版本复制该项。
 
 WAMR 选择 classic interpreter，启用 WASI 和 iwasm task；65536 字节宿主任务栈只是待测起点。WAMR 2.1.0 的 NuttX WASI 源码兼容性、实际构建及板端运行仍是验收门槛：固定 commit 并不证明其旧平台适配已实现 xhcc 所需的全部文件调用。apps Kconfig 中建议 `main` 的历史说明不能作为使用浮动版本的理由。
 
@@ -28,7 +28,7 @@ mkdir -p /mnt/sd/out/build-001
 iwasm --stack-size=131072 --dir=/mnt/sd --env=XHCC_PACKAGE_ROOT=/mnt/sd/packages --env=XHCC_TMPDIR=/mnt/sd/tmp --env=XHCC_OUTPUT_POLICY=no-replace /mnt/sd/xhcc.wasm arm-none-eabi-gcc -c /mnt/sd/src/add.c -o /mnt/sd/out/build-001/add.o
 ```
 
-每次构建都把 `build-001` 改为新的、由本任务独占的目录（如 `build-002`），不要复用任何已有 `.o` 路径。重复运行同一输出命令应失败并保留旧对象。`--dir` 必须覆盖源码、包、临时文件与输出，且 `XHCC_TMPDIR` 必须可写、有足够容纳完整预处理文本的空间。目录存在不证明可写或空间足够。`--stack-size` 是 WAMR Wasm 栈参数，与 NuttX 的宿主任务栈不同。
+每次构建都把 `build-001` 改为新的、由本任务独占的目录（如 `build-002`），不要复用任何已有 `.o` 路径。重复运行同一输出命令应失败并保留旧对象。`--dir` 必须覆盖源码、包、临时文件与输出，且 `XHCC_TMPDIR` 必须可写、有足够容纳完整预处理文本的空间。目录存在不证明可写或空间足够。`--stack-size` 是 WAMR Wasm 执行帧/操作数栈参数，与 linear 内的 C 栈及 NuttX 的宿主任务栈不同。上述 131072 仅是小例子的待测起点：锁定 classic WAMR 执行完整 8 MiB xhccm 模块时，MicroPython `parse.c` 在 128 KiB 执行栈真实溢出，256 KiB 单文件控制成功；完整 WAMR 140 对象及双链接仍待独立验收，不能据小例子宣称配置足够。增大该栈必须计入 runtime 总预算，Windows 跟踪请求限额也不能代替 AP 实体 PSRAM 测量。
 
 [env.sh](env.sh) 使用 POSIX `export`，只能在提供 POSIX shell 的环境用 `. ./env.sh` 加载。[compile-versioned.sh](compile-versioned.sh) 也是 POSIX shell 模板，运行方式为 `sh compile-versioned.sh build-001`；它要求一个新的 BUILD_ID，并用不带 `-p` 的 mkdir 拒绝复用任务目录。NuttX NSH 不保证具备 `/bin/sh` 或这些 POSIX 语法，不要把 shebang 当成兼容性证明。NSH 使用上面的字面命令；NSH 环境命令的可用语法与选项应以所选板启用的功能及 [NSH 手册](https://nuttx.apache.org/docs/13.1.0/applications/nsh/index.html) 核对。iwasm 的显式 `--env` 避免依赖宿主环境是否自动传入 WASI guest。
 
