@@ -77,6 +77,10 @@ attempt-20 进一步测试 4 MiB arena／7 MiB linear／ASM 1 MiB／code 256 KiB
 
 NuttX 锁定 WAMR 的普通 linear 路径会物理分配初始大小，并保留整份 Wasm 文件；classic/fast 的额外代码及metadata成本不同。10 MiB linear＋约1.084 MB模块文件＋native任务64 KiB＋解释器执行栈128 KiB，仅余约0.779 MiB至12 MiB，尚不包括其余元数据、WASI、文件系统与分配器开销。linear 内的C栈、WAMR执行栈与native任务栈是三个分项；未取得板配置/实测前，不宣称12 MiB总任务可运行，更不能宣称5～6 MiB已达标。
 
+锁定WAMR 8f86b376的独立Windows classic/SSP计量已执行真实完整8 MiB模块（bb7a…，1087827字节）的load/instantiate/128 KiB exec-env及`--version`、`--list-tools`，未执行140编译。采用public Alloc_With_Allocator与ALLOC_WITH_USAGE，禁HW bounds/fast/JIT/AOT，heap_size=0；有效cur/max均128页，memory_data_size8388608，无额外app heap膨胀。version跟踪请求峰9796514字节（9.343 MiB），含观测器Header/32字节对齐额外请求的同刻backing峰9941769；list-tools分别9797831/9943581。version清理后全部归零；list-tools仍24字节/1块runtime请求残留，来源未定位，不先断言WAMR泄漏。观测器每块额外55字节、x86_64指针宽度、CRT/OS/原生任务栈/外部API堆等不在这些requested数值内；Windows计量不是NuttX实体PSRAM或全编译峰。构建仅私有修正3条Windows注释末尾反斜杠并链接bcrypt，锁定源未改。此前absolute drive映射失败保留，relative preopen后list-tools正常。
+
+实际BK7258 AP板树位于独立且有用户改动的nuttx_bk7258，包含13.1.1基线；AP配置提供12 MiB PSRAM区域，但当前活动配置为CP_NET/非AP且WAMR关闭，本轮未切配置或构板。剩余候选ARM文本索引/CODE约64 KiB、规则解析存储约32 KiB只完成阶段审计，公共API租约未实现，不计作已节省。
+
 函数级编译、持久 IR 外存和分阶段 arena 分区是后续方案；必须先证明跨函数符号、类型、优化及诊断引用的生命周期，不能直接按函数清空共享池。以上计量仅是 arena，规则解析堆、文件缓冲、临时登记节点和运行时开销另计。
 
 比较资源外置前后时，应保持相同编译器、优化参数、构建 profile 和输入功能，分别保存 JSON，再比较主模块 `file_bytes`、声明线性内存、静态数据结束地址以及各包资源大小。单纯主模块变小不能证明总 RAM 下降。
