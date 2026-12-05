@@ -87,6 +87,8 @@ NuttX 锁定 WAMR 的普通 linear 路径会物理分配初始大小，并保留
 
 继续用私有单TU规则载荷探针记录解析前FNV与26个拒点：native原/新22条ARM规则×40次应用及7个非法输入结果一致、AST控制祖先一致；但WAMR前24诊断在编译前被资源门identity摘要不匹配拦截，尚无loader载荷证据。对应host identity文件451字节，manifest SHA与实际均400433bee79b04d53c1cf048dbb1e10d2946bffd6609c3ab3f63a4e7d78965ac、无NUL，4600输入未变；原bb7另一次同门dry-run通过，不能据此确定新TU或I/O根因。私有native payload健康程序曾观察到成功返回0字节和第二iov字节不符，旧健康程序也曾尾读长度不符；有限后续对照可通过，首次新失败日志被后续覆盖的证据缺口已披露。独立Win32 ReadFileEx(NULL)/ReadFile×单/双iov各固定100次全部通过，不能把API候选写成根因。最后只增加目标identity载荷选择的私有native V2，执行原bb7一次资源门dry-run：0.421秒即报empty manifest，零配方/编译/链接、identity载荷尚未触达。native事件为resources.manifest offset0/request1024/got0，raw Win32与WASI errno均0、无硬错误；host manifest实际505450字节、无NUL、首1024字节非零、哈希与原基线一致。41个工具/源pins及4600输入保持不变。这是成功返回零字节的直接现场，不足以确定错误句柄、完成状态或guest接收逻辑中的哪一处根因；未继续试到通过。私有原State210784与payload41496字节均在跟踪cap外。生产实现、原规则、原runtime库均未修改，资源门未绕过。
 
+对native提交/完成状态做固定次数私有A/B/C对照：A保ReadFileEx(NULL)，health通过但资源门一次empty manifest；submit TRUE、GetOverlappedResult(TRUE) TRUE却bytes0/InternalHigh0，全4事件保留。B仅改ReadFile仍在summarize.py摘要失败；捕获iov0提交PENDING，iov1已EOF，等待iov0返回TRUE/bytes0而其Internal仍0x103/PENDING，随后库success/total0。这支持共享句柄完成信号混淆候选；成功调用后的LastError997可能为遗留，不直接当错误。ABI/长度转换/编译宏审计未发现不一致，THREAD_MGR关闭时blocking层不会跳过调用。C在ReadFile基础为每个操作分配独立manual-reset event，按已创建/已接受操作分别清理并排空pending；health一次和资源门-n一次均成功（24.656秒），只打印24配方、未编译/链接，不等于全图验收。A/B静态观测总2939264字节、C另32字节事件计数，均在跟踪cap外，内核event成本未计，绝不能拿本次深trace证明12 MiB物理PSRAM达标。A单iov和B双iov异常不一定同源；原锁定源/库、guest与板配置不改，C仅为待去除深trace并完整验证的Windows宿主候选。
+
 实际BK7258 AP板树位于独立且有用户改动的nuttx_bk7258，包含13.1.1基线；AP配置提供12 MiB PSRAM区域，但当前活动配置为CP_NET/非AP且WAMR关闭，本轮未切配置或构板。剩余候选ARM文本索引/CODE约64 KiB、规则解析存储约32 KiB只完成阶段审计，公共API租约未实现，不计作已节省。
 
 函数级编译、持久 IR 外存和分阶段 arena 分区是后续方案；必须先证明跨函数符号、类型、优化及诊断引用的生命周期，不能直接按函数清空共享池。以上计量仅是 arena，规则解析堆、文件缓冲、临时登记节点和运行时开销另计。
