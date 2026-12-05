@@ -85,6 +85,8 @@ NuttX 锁定 WAMR 的普通 linear 路径会物理分配初始大小，并保留
 
 再次用原bb7/原classic库、256 KiB执行栈、同12 MiB跟踪cap从空目录运行完整图：226.797秒后第24个parse.c在汇编阶段报`/packages/arm/relocation.rules: invalid relocation rules version, syntax or bounds`，23对象有效且字节同参考，零链接，denied=0、backing峰10083375。规则实际10085字节、无NUL，4600固定输入内容及保护目录成员未变；该消息不证明磁盘规则已损坏。随后仅私有替换Windows文件适配TU建立native错误/短读环形观测，guest bb7不变；64轮API字节核对与version健康检查通过。该观测另占静态210784字节（cap之外），不改变原ReadFileEx行为、不修改原runtime库。使用新观测runtime执行前24源诊断成功（203.343秒），24对象全部同参考，零硬错误、denied=0、backing峰10083380，清理残留2232字节/93块；正常查找open失败2711及short10137不能归为根因。原规则异常未复现，完整140/148及WAMR产物运行仍未验收，未拼接局部对象或跨批峰值。完整源码、板配置与原模块未因诊断修改。
 
+继续用私有单TU规则载荷探针记录解析前FNV与26个拒点：native原/新22条ARM规则×40次应用及7个非法输入结果一致、AST控制祖先一致；但WAMR前24诊断在编译前被资源门identity摘要不匹配拦截，尚无loader载荷证据。对应host identity文件451字节，manifest SHA与实际均400433bee79b04d53c1cf048dbb1e10d2946bffd6609c3ab3f63a4e7d78965ac、无NUL，4600输入未变；原bb7另一次同门dry-run通过，不能据此确定新TU或I/O根因。私有native payload健康程序曾观察到成功返回0字节和第二iov字节不符，旧健康程序也曾尾读长度不符；有限后续对照可通过，首次新失败日志被后续覆盖的证据缺口已披露。独立Win32 ReadFileEx(NULL)/ReadFile×单/双iov各固定100次全部通过，不能把API候选写成根因。最后只增加目标identity载荷选择的私有native V2，执行原bb7一次资源门dry-run：0.421秒即报empty manifest，零配方/编译/链接、identity载荷尚未触达。native事件为resources.manifest offset0/request1024/got0，raw Win32与WASI errno均0、无硬错误；host manifest实际505450字节、无NUL、首1024字节非零、哈希与原基线一致。41个工具/源pins及4600输入保持不变。这是成功返回零字节的直接现场，不足以确定错误句柄、完成状态或guest接收逻辑中的哪一处根因；未继续试到通过。私有原State210784与payload41496字节均在跟踪cap外。生产实现、原规则、原runtime库均未修改，资源门未绕过。
+
 实际BK7258 AP板树位于独立且有用户改动的nuttx_bk7258，包含13.1.1基线；AP配置提供12 MiB PSRAM区域，但当前活动配置为CP_NET/非AP且WAMR关闭，本轮未切配置或构板。剩余候选ARM文本索引/CODE约64 KiB、规则解析存储约32 KiB只完成阶段审计，公共API租约未实现，不计作已节省。
 
 函数级编译、持久 IR 外存和分阶段 arena 分区是后续方案；必须先证明跨函数符号、类型、优化及诊断引用的生命周期，不能直接按函数清空共享池。以上计量仅是 arena，规则解析堆、文件缓冲、临时登记节点和运行时开销另计。
