@@ -89,6 +89,10 @@ NuttX 锁定 WAMR 的普通 linear 路径会物理分配初始大小，并保留
 
 对native提交/完成状态做固定次数私有A/B/C对照：A保ReadFileEx(NULL)，health通过但资源门一次empty manifest；submit TRUE、GetOverlappedResult(TRUE) TRUE却bytes0/InternalHigh0，全4事件保留。B仅改ReadFile仍在summarize.py摘要失败；捕获iov0提交PENDING，iov1已EOF，等待iov0返回TRUE/bytes0而其Internal仍0x103/PENDING，随后库success/total0。这支持共享句柄完成信号混淆候选；成功调用后的LastError997可能为遗留，不直接当错误。ABI/长度转换/编译宏审计未发现不一致，THREAD_MGR关闭时blocking层不会跳过调用。C在ReadFile基础为每个操作分配独立manual-reset event，按已创建/已接受操作分别清理并排空pending；health一次和资源门-n一次均成功（24.656秒），只打印24配方、未编译/链接，不等于全图验收。A/B静态观测总2939264字节、C另32字节事件计数，均在跟踪cap外，内核event成本未计，绝不能拿本次深trace证明12 MiB物理PSRAM达标。A单iov和B双iov异常不一定同源；原锁定源/库、guest与板配置不改，C仅为待去除深trace并完整验证的Windows宿主候选。
 
+板测部署另构建NuttX13.1.1专用完整8 MiB模块（no-replace强制，SHA e6001bb196d72a3e2788e9e021b1810de6ba5d8a3ae8eccab4d264340b4a538c，1087828字节），携带8272源文件、310prepared/49生成输出、235包文件、8runtime对象与4342记录资源门。旧E卡全140对象正确但ELF写I/O/Resource busy，后有Win1392、FAT交叉链与disk7坏块；用户授权CHKDSK修复中断后该卷失去文件系统识别，未格式化。新F卡从D完整副本复制8871文件54787058字节，全SHA读回一致。用Wasmtime直接从F卡新目录执行完整140编译、两条148输入ELF/BIN链接成功（305.77秒），142对象/固件逐字节同参考；tiny两源/双链接返回39、SP恢复、ELF/BIN镜像一致，完整及tiny增量0/0、拒绝覆盖且旧内容不变、错误摘要资源门编译前拒绝均通过。曾有验证脚本仅匹配no-replace字面而误判generic拒绝的AssertionError，原日志保留，以真实非零及完整快照校验修正，不重复编译掩盖。F卡未再出现旧E错误；不能严格由此区分旧卡与连接链路。仍为host读卡验证，不是WAMR完整图或板上12 MiB PSRAM验收，板用001/002输出目录保持空白。
+
+依据板端反馈，资源门去重改为2048桶的预算内哈希链：kind+精确路径碰撞后仍strcmp，逐行失败顺序、全部内容SHA和目录算法不变；uint16链利用Record padding，4096字节桶表嵌入原records分配并同阶段释放。真实4342项清单native/WASI旧新结果摘要一致，去重探测9428653→4566、全部strcmp9134141→14322；WASI requested峰400773→404869，native501129→505225，均精确多4096字节、仍在1MiB上限，释放后0。此为CPU换4KiB内存，非RAM净减。XHCC_RESOURCE_PROGRESS=N默认关闭；开启后稀疏stderr报告completed/bytes/path及分项time_ms，WASI标monotonic/native标cpu，时钟不可用则停止后续时钟调用，不能把主机时长外推板端。旧15项及新3项native/WASI测试通过，新实际NuttX8MiB模块通过4342资源门dry-run与11项资源集成回归；新模块SHA8bf4d2abc352455181d313f534b9635392a57572fb69290cec7fcc4947e290f0（1090077字节）。SHA本身未改、未跳文件/缓存内容摘要，板端性能及完整新版本MPY仍待后续对照。
+
 实际BK7258 AP板树位于独立且有用户改动的nuttx_bk7258，包含13.1.1基线；AP配置提供12 MiB PSRAM区域，但当前活动配置为CP_NET/非AP且WAMR关闭，本轮未切配置或构板。剩余候选ARM文本索引/CODE约64 KiB、规则解析存储约32 KiB只完成阶段审计，公共API租约未实现，不计作已节省。
 
 函数级编译、持久 IR 外存和分阶段 arena 分区是后续方案；必须先证明跨函数符号、类型、优化及诊断引用的生命周期，不能直接按函数清空共享池。以上计量仅是 arena，规则解析堆、文件缓冲、临时登记节点和运行时开销另计。

@@ -10,6 +10,8 @@
 #include <string.h>
 #include <stdint.h>
 #include <errno.h>
+#include <time.h>
+#include <limits.h>
 #ifdef _WIN32
 #include <windows.h>
 #include <wchar.h>
@@ -23,10 +25,78 @@
 #define RM_OUTPUTS 512u
 #define RM_DIRS 512u
 #define RM_PATH 511u
+#define RM_BUCKETS 2048u
+#ifdef __wasi__
+#define RM_CLOCK_KIND "monotonic"
+#else
+#define RM_CLOCK_KIND "cpu"
+#endif
 /* Allocation headers count toward the bound; libc metadata does not. */
 typedef union MemHead { size_t size; void *alignment; long double ld; } MemHead;
 typedef struct Budget { size_t live; } Budget;
-typedef struct Record { char *path; unsigned char kind; } Record;
+/* next fits the existing pointer-alignment padding on 32/64-bit targets.
+ * Bucket links are one-based; zero is empty, 8192 remains representable. */
+typedef struct Record { char *path; uint16_t next; unsigned char kind; } Record;
+typedef struct Progress {
+    unsigned every; size_t files_bytes;
+    clock_t start, stat_ticks, open_ticks, read_ticks, hash_ticks, dedup_ticks, dir_ticks;
+    int clock_available;
+} Progress;
+static clock_t stamp(Progress *p) {
+    clock_t t; int saved;
+    if (!p->clock_available) return (clock_t)-1;
+    saved = errno;
+#ifdef __wasi__
+    /* WASI libc clock() is wall-clock emulation, not process CPU time. */
+    { struct timespec ts;
+      t = clock_gettime(CLOCK_MONOTONIC, &ts) ? (clock_t)-1 :
+          (clock_t)ts.tv_sec * CLOCKS_PER_SEC +
+          (clock_t)(ts.tv_nsec / (1000000000L / CLOCKS_PER_SEC)); }
+#else
+    t = clock();
+#endif
+    errno = saved;
+    if (t == (clock_t)-1) p->clock_available = 0;
+    return t;
+}
+static void ticks(clock_t *total, clock_t start, Progress *p) {
+    clock_t end;
+    if (!p->clock_available || start == (clock_t)-1) return;
+    end = stamp(p);
+    if (end != (clock_t)-1 && end >= start) *total += end - start;
+}
+static double cpu_ms(clock_t t) { return 1000.0 * (double)t / CLOCKS_PER_SEC; }
+/* Invalid/zero settings leave diagnostics disabled; no new manifest failure. */
+static void progress_init(Progress *p) {
+    const char *s = getenv("XHCC_RESOURCE_PROGRESS"); unsigned n = 0;
+    memset(p, 0, sizeof(*p));
+    if (!s || !*s) return;
+    for (; *s; ++s) {
+        unsigned d = (unsigned char)*s - '0';
+        if (d > 9 || n > (UINT_MAX - d) / 10) return;
+        n = n * 10 + d;
+    }
+    p->every = n;
+    if (n) { p->clock_available = 1; p->start = stamp(p); }
+}
+static void progress_report(Progress *p, size_t count, const char *path, const char *state, int saved_errno) {
+    clock_t elapsed = 0;
+    if (!p->every) return;
+    ticks(&elapsed, p->start, p);
+    fprintf(stderr, "resources: progress %s completed=%lu total=unknown limit=8192 bytes=%lu path=%s time_ms=%.3f "
+            "clock=%s stat_time_ms=%.3f open_time_ms=%.3f read_time_ms=%.3f hash_time_ms=%.3f "
+            "dedup_time_ms=%.3f dir_time_ms=%.3f errno=%d\n", state,
+            (unsigned long)count, (unsigned long)p->files_bytes, path ? path : "-",
+            cpu_ms(elapsed), p->clock_available ? RM_CLOCK_KIND : "unavailable", cpu_ms(p->stat_ticks), cpu_ms(p->open_ticks),
+            cpu_ms(p->read_ticks), cpu_ms(p->hash_ticks), cpu_ms(p->dedup_ticks),
+            cpu_ms(p->dir_ticks), saved_errno);
+}
+static uint32_t record_hash(unsigned char kind, const char *path) {
+    uint32_t h = (2166136261u ^ kind) * 16777619u;
+    const unsigned char *s = (const unsigned char *)path;
+    while (*s) h = (h ^ *s++) * 16777619u;
+    return h;
+}
 struct XhResourceSet { size_t count; char *targets[RM_OUTPUTS]; };
 
 static void *take(Budget *b, size_t n) {
@@ -148,16 +218,24 @@ static int directory_next(Directory *dir, const char **name) {
 }
 static int directory_close(Directory *dir) { return closedir(dir->handle); }
 #endif
-static int file_hash(const char *path, char hex[65]) {
+static int file_hash(const char *path, char hex[65], Progress *p) {
     unsigned char block[4096], digest[32]; size_t n;
-    FILE *f; XhSha256 ctx; int bad;
-    if (kind_of(path) != 'F') return -1;
-    f = open_binary(path); if (!f) return -1;
-    xh_sha256_init(&ctx);
-    while ((n = fread(block, 1, sizeof(block), f)) != 0) xh_sha256_update(&ctx, block, n);
+    FILE *f; XhSha256 ctx; int bad, type; clock_t t;
+    t = stamp(p); type = kind_of(path); ticks(&p->stat_ticks, t, p);
+    if (type != 'F') return -1;
+    t = stamp(p); f = open_binary(path); ticks(&p->open_ticks, t, p);
+    if (!f) return -1;
+    t = stamp(p); xh_sha256_init(&ctx); ticks(&p->hash_ticks, t, p);
+    for (;;) {
+        t = stamp(p); n = fread(block, 1, sizeof(block), f); ticks(&p->read_ticks, t, p);
+        if (!n) break;
+        p->files_bytes += n;
+        t = stamp(p); xh_sha256_update(&ctx, block, n); ticks(&p->hash_ticks, t, p);
+    }
     bad = ferror(f); if (fclose(f)) bad = 1;
     if (bad) return -1;
-    xh_sha256_final(&ctx, digest); xh_sha256_hex(digest, hex); return 0;
+    t = stamp(p); xh_sha256_final(&ctx, digest); xh_sha256_hex(digest, hex);
+    ticks(&p->hash_ticks, t, p); return 0;
 }
 static int entry_cmp(const void *a, const void *b) {
     /* Skip the type marker: the canonical order is by basename, not type. */
@@ -200,6 +278,7 @@ done:
 
 int xh_resources_load(const char *manifest, XhResourceSet **out, char *error, size_t cap) {
     Budget b = {0}; FILE *f = NULL; Record *records = NULL; XhResourceSet *set = NULL;
+    uint16_t *buckets = NULL; Progress progress; size_t completed = 0; int saved_errno = 0;
     char line[2048], actual[65]; size_t used = 0, bytes = 0, count = 0, dirs = 0, i;
     unsigned lineno = 0; int c, status = -1;
     const char *why = "invalid arguments", *badpath = NULL;
@@ -207,13 +286,16 @@ int xh_resources_load(const char *manifest, XhResourceSet **out, char *error, si
     if (!out) return fail(error, cap, why, NULL);
     *out = NULL;
     if (!manifest || (!error && cap)) return fail(error, cap, why, NULL);
+    progress_init(&progress);
     f = open_binary(manifest); if (!f) return fail(error, cap, "cannot read manifest", manifest);
-    records = (Record *)take(&b, RM_RECORDS * sizeof(*records));
+    records = (Record *)take(&b, RM_RECORDS * sizeof(*records) + RM_BUCKETS * sizeof(*buckets));
     set = (XhResourceSet *)take(&b, sizeof(*set));
     if (!records || !set) { why = "allocation limit or failure"; goto done; }
     memset(set, 0, sizeof(*set));
+    buckets = (uint16_t *)(records + RM_RECORDS);
+    memset(buckets, 0, RM_BUCKETS * sizeof(*buckets));
     for (;;) {
-        char *hash, *path; unsigned char kind;
+        char *hash, *path; unsigned char kind; unsigned bucket; uint16_t link; clock_t t;
         used = 0;
         while ((c = fgetc(f)) != EOF) {
             if (++bytes > RM_BYTES) { why = "manifest byte limit"; goto done; }
@@ -237,21 +319,34 @@ int xh_resources_load(const char *manifest, XhResourceSet **out, char *error, si
         else { why = "unknown record kind"; goto done; }
         if (!valid_hex(hash) || !valid_path(path)) { why = "invalid digest or path"; goto done; }
         if (count == RM_RECORDS || (kind == 'O' && set->count == RM_OUTPUTS) || (kind == 'D' && dirs == RM_DIRS)) { why = "record count limit"; goto done; }
-        for (i = 0; i < count; ++i) if (records[i].kind == kind && !strcmp(records[i].path, path)) { why = "duplicate record"; goto done; }
+        t = stamp(&progress); bucket = record_hash(kind, path) & (RM_BUCKETS - 1);
+        for (link = buckets[bucket]; link; link = records[link - 1].next)
+            if (records[link - 1].kind == kind && !strcmp(records[link - 1].path, path)) {
+                ticks(&progress.dedup_ticks, t, &progress);
+                why = "duplicate record"; goto done;
+            }
+        ticks(&progress.dedup_ticks, t, &progress);
         records[count].path = copy(&b, path); if (!records[count].path) { why = "allocation limit or failure"; goto done; }
-        records[count].kind = kind; ++count;
+        records[count].kind = kind; records[count].next = buckets[bucket];
+        buckets[bucket] = (uint16_t)(count + 1); ++count;
         badpath = records[count - 1].path;
-        if ((kind == 'D' ? directory_hash(&b, path, actual) : file_hash(path, actual))) { why = "cannot hash resource (type, I/O or allocation limit)"; goto done; }
+        errno = 0; t = stamp(&progress);
+        c = kind == 'D' ? directory_hash(&b, path, actual) : file_hash(path, actual, &progress);
+        if (kind == 'D') ticks(&progress.dir_ticks, t, &progress);
+        if (c) { saved_errno = errno; why = "cannot hash resource (type, I/O or allocation limit)"; goto done; }
         if (strcmp(hash, actual)) { why = "digest mismatch"; goto done; }
         if (kind == 'D') ++dirs;
         if (kind == 'O') set->targets[set->count++] = records[count - 1].path;
-        badpath = NULL;
+        badpath = NULL; ++completed;
+        if (progress.every && completed % progress.every == 0)
+            progress_report(&progress, completed, path, "running", 0);
     }
     if (!lineno) { why = "empty manifest"; goto done; }
     if (fclose(f)) { f = NULL; why = "manifest close error"; goto done; } f = NULL;
     for (i = 0; i < count; ++i) if (records[i].kind != 'O') drop(&b, records[i].path);
     drop(&b, records); records = NULL; *out = set; set = NULL; status = 0;
 done:
+    progress_report(&progress, completed, badpath, status ? "failed" : "done", saved_errno);
     if (status) fail(error, cap, why, badpath);
     if (f) fclose(f);
     if (records) { for (i = 0; i < count; ++i) drop(&b, records[i].path); drop(&b, records); }

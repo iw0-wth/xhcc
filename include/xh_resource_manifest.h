@@ -17,6 +17,14 @@ typedef struct XhResourceSet XhResourceSet;
  * Same-kind duplicate paths, unknown records and malformed hashes fail closed.
  * Limits: 8192 records, 512 outputs, 512 directories, 8192 entries/directory,
  * 1 MiB manifest bytes and 1 MiB live requested heap (allocator metadata excluded).
+ * Optional XHCC_RESOURCE_PROGRESS=N (positive decimal unsigned integer) emits
+ * stderr diagnostics every N completed records and a final done/failed line.
+ * Invalid/zero settings disable it. Counts cover verified records and file bytes
+ * read; time fields are milliseconds: clock=monotonic on WASI, clock=cpu elsewhere.
+ * clock=unavailable means timing fields are unavailable or incomplete.
+ * Directory time includes its
+ * enumeration and digest; file stat/open/read/SHA and dedup are separate.
+ * Disabled diagnostics make no clock calls. No resource contents are printed.
  * Fixed I/O buffers add <8 KiB stack. Only output names survive success.
  * Returns 0 on success, -1 on failure; *out is NULL on failure. error may be
  * NULL if cap=0. All files remain untouched. Call after make's chdir(-C).
