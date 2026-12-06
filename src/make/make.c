@@ -6,6 +6,7 @@
 #include "xh_rule_cache.h"
 #include "xh_package.h"
 #include "xh_resource_manifest.h"
+#include "xh_build_receipt.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -887,8 +888,9 @@ static char *resolve_file(Make *m,const char *name,struct stat *st) {
 }
 typedef struct Probe {const char *name;const struct Probe *parent;} Probe;
 static int available(Make *m,const char *name,const Probe *parent,int depth) {
-    struct stat st;Rule *r;const Probe *p;Probe here;char *deps=0,**items=0,*bar;int n,i,ok=1;size_t mark=m->serial;
+    struct stat st;Rule *r;Node *node;const Probe *p;Probe here;char *deps=0,**items=0,*bar;int n,i,ok=1;size_t mark=m->serial;
     if(depth>DEPTH)return 0;
+    for(node=m->nodes;node;node=node->next)if(node->state==2&&!node->failed&&!strcmp(node->name,name))return 1;
     for(p=parent;p;p=p->parent)if(!strcmp(p->name,name))return 0;
     if(resolve_file(m,name,&st)){scope_end(m,mark,0);return 1;}
     if(m->error){scope_end(m,mark,0);return 0;}
@@ -906,6 +908,81 @@ static int candidate_available(Make *m,char *deps) {
 }
 static Node *find_node(Make *m,const char *name) {Node *n;for(n=m->nodes;n;n=n->next)if(!strcmp(n->name,name))return n;return 0;}
 static const char *node_path(Make *m,const char *name) {Node *n=find_node(m,name);return n&&n->resolved?n->resolved:name;}
+/* Trusted build-plan intent, not authentication: each per-TU contract MUST bind
+ * source identity, exact module/ABI, effective flags and codegen resources.
+ * Grammar: XHREUSE1 LF, then target TAB contract64 TAB receipt-path LF.
+ * POSIX paths <=511 bytes; 512 records; 256 KiB total; no blank/comment lines.
+ * All plan storage uses make's live heap ledger. Verification adds at most one
+ * core receipt context (256 KiB requested heap) alongside resources + graph;
+ * core frees it before returning, and before any compiler recipe can run. */
+#define REUSE_RECORD_MAX 512u
+#define REUSE_BYTE_MAX (256u * 1024u)
+typedef struct Reuse {struct Reuse *next;char *target,*contract,*receipt;} Reuse;
+static int reuse_utf8(const unsigned char *p) {
+    while(*p) {
+        uint32_t c;unsigned n,i;
+        if(*p<0x80){p++;continue;}
+        if(*p>=0xc2&&*p<=0xdf){c=*p&31;n=1;}
+        else if(*p>=0xe0&&*p<=0xef){c=*p&15;n=2;}
+        else if(*p>=0xf0&&*p<=0xf4){c=*p&7;n=3;}else return 0;
+        p++;for(i=0;i<n;i++){if((*p&0xc0)!=0x80)return 0;c=(c<<6)|(*p++&63);}
+        if((n==1&&c<0x80)||(n==2&&c<0x800)||(n==3&&c<0x10000)||c>0x10ffff||(c>=0xd800&&c<=0xdfff))return 0;
+    }return 1;
+}
+static int reuse_path(const char *s) {
+    const unsigned char *p=(const unsigned char *)s;
+    if(!*s||strlen(s)>XH_RECEIPT_PATH_MAX||!reuse_utf8(p))return 0;
+    for(;*p;p++)if(*p<=32||*p==127||*p=='\\'||*p==':'||*p=='$'||*p=='%'||*p=='#'||*p=='|'||*p=='\"'||*p=='\'')return 0;
+    return 1;
+}
+static int apply_reuse(Make *m,const char *path) {
+    FILE *f;Reuse *head=0,**tail=&head,*r,*other;char line[1090],*a,*b;size_t bytes=0,count=0,n;int c,rc=-1;
+    struct stat st;
+    f=fopen(path,"rb");if(!f)return fail(m,"cannot read reuse plan",path);
+    /* Bytewise bounded lines also reject embedded NULs and missing final LF. */
+    for(;;) {
+        n=0;while((c=fgetc(f))!=EOF&&c!='\n') {
+            if(++bytes>REUSE_BYTE_MAX||n+1>=sizeof(line)||!c){fail(m,"invalid reuse plan size or line",path);goto done;}line[n++]=(char)c;
+        }
+        if(c==EOF){if(ferror(f)||n){fail(m,"invalid reuse plan EOF",path);goto done;}break;}
+        if(++bytes>REUSE_BYTE_MAX){fail(m,"reuse plan byte limit",path);goto done;}line[n]=0;
+        if(bytes==n+1){if(strcmp(line,"XHREUSE1")){fail(m,"invalid reuse plan header",path);goto done;}continue;}
+        if(++count>REUSE_RECORD_MAX){fail(m,"reuse plan record limit",path);goto done;}
+        a=strchr(line,'\t');if(!a){fail(m,"invalid reuse plan entry",path);goto done;}*a++=0;
+        b=strchr(a,'\t');if(!b){fail(m,"invalid reuse plan entry",path);goto done;}*b++=0;
+        if(!reuse_path(line)||!reuse_path(b)||strlen(a)!=64){fail(m,"invalid reuse plan path or contract",path);goto done;}
+        for(n=0;n<64;n++)if(!((a[n]>='0'&&a[n]<='9')||(a[n]>='a'&&a[n]<='f'))){fail(m,"invalid reuse plan contract",path);goto done;}
+        for(other=head;other;other=other->next)if(!strcmp(other->target,line)){fail(m,"duplicate reuse target",line);goto done;}
+        if(isphony(m,line)||xh_resources_contains(m->resources,line)){fail(m,"reuse target conflicts with resource or .PHONY",line);goto done;}
+#ifdef _WIN32
+        c=stat(line,&st);
+#else
+        c=lstat(line,&st);
+#endif
+        if(!c){fail(m,"reuse target already exists; choose new generation",line);goto done;}
+        if(errno!=ENOENT&&errno!=ENOTDIR){fail(m,"cannot stat reuse target",line);goto done;}
+        r=(Reuse *)alloc(m,sizeof(*r));if(!r)goto done;*tail=r;tail=&r->next;
+        r->target=copy(m,line);r->contract=copy(m,a);r->receipt=copy(m,b);if(m->error)goto done;
+    }
+    if(!bytes){fail(m,"empty reuse plan",path);goto done;}
+    /* Syntax, duplicates, conflicts and generation collisions ALL precede any
+     * receipt I/O. A missing/corrupt/stale/incompatible receipt is a cache miss. */
+    for(r=head;r;r=r->next) {
+        char object[512],dep[512],error[512];Node *node;
+        int verified=xh_build_receipt_verify(r->receipt,r->contract,object,dep,error,sizeof(error));
+        fprintf(stderr,"xhccm make: receipt %s: %s%s%s\n",verified?"miss":"reuse",r->target,verified?": ":"",verified?error:"");
+        if(verified)continue;
+        if(!reuse_path(object)||!reuse_path(dep)){fail(m,"receipt output path cannot be represented in make automatic variables",object);goto done;}
+        node=(Node *)alloc(m,sizeof(*node));if(!node)goto done;
+        node->name=copy(m,r->target);node->resolved=copy(m,object);if(m->error)goto done;
+        node->state=2;node->changed=0;node->next=m->nodes;m->nodes=node;
+    }
+    rc=0;
+done:
+    if(fclose(f)&&!rc)rc=fail(m,"cannot close reuse plan",path);
+    while((r=head)!=0){head=r->next;release(m,r->target,0);release(m,r->contract,0);release(m,r->receipt,0);release(m,r,0);}
+    return rc;
+}
 static int pattern(Make *m,const char *pat,const char *target,char **stemp) {
     const char *p=strchr(pat,'%');size_t pre,post,n;if(!p)return 0;pre=(size_t)(p-pat);post=strlen(p+1);n=strlen(target);
     if(n<pre+post||strncmp(pat,target,pre)||strcmp(p+1,target+n-post))return 0;
@@ -1163,7 +1240,7 @@ done:
     release(m,matches,sizeof(*matches));return rc;
 }
 int xh_make_main(int argc,char **argv) {
-    Make m;int i,rc=0,nt=0;char **targets=0,*file="Makefile",*manifest=0,cwd[PATH_LIMIT];Mem *p;
+    Make m;int i,rc=0,nt=0;char **targets=0,*file="Makefile",*manifest=0,*reuse=0,cwd[PATH_LIMIT];Mem *p;
     memset(&m,0,sizeof(m));
     {const char *enabled=getenv("XHCC_MAKE_PROGRESS");m.progress=enabled&&!strcmp(enabled,"1");}
     if(!getcwd(cwd,sizeof(cwd)))return progress_overall(&m,1);
@@ -1181,6 +1258,12 @@ int xh_make_main(int argc,char **argv) {
             if(!strcmp(arg,"--resource-manifest")){if(++i==argc){fail(&m,"option needs value",arg);break;}value=argv[i];}else value=arg+20;
             if(!*value){fail(&m,"option needs value",arg);break;}manifest=value;
         }
+        else if(!strcmp(arg,"--reuse-receipts")||!strncmp(arg,"--reuse-receipts=",17)) {
+            char *value;
+            if(reuse){fail(&m,"only one --reuse-receipts is allowed",0);break;}
+            if(!strcmp(arg,"--reuse-receipts")){if(++i==argc){fail(&m,"option needs value",arg);break;}value=argv[i];}else value=arg+17;
+            if(!*value){fail(&m,"option needs value",arg);break;}reuse=value;
+        }
         else if(!strcmp(arg,"--always-make"))m.force=1;
         else if(!strcmp(arg,"--dry-run"))m.dry=1;
         else if(!strcmp(arg,"--silent"))m.silent=1;
@@ -1196,6 +1279,8 @@ int xh_make_main(int argc,char **argv) {
     /* Resolve the manifest against the final -C directory. Do not read any
      * makefile before all declared inputs, outputs and directories validate:
      * parsing itself can emit $(info) or stop at $(error). */
+    if(!m.error&&reuse&&m.force)fail(&m,"--reuse-receipts cannot be combined with --always-make or -B",0);
+    if(!m.error&&reuse&&!manifest)fail(&m,"--reuse-receipts requires --resource-manifest",0);
     if(!m.error&&manifest) {
         char error[512];error[0]=0;
         if(xh_resources_load(manifest,&m.resources,error,sizeof(error)))
@@ -1212,6 +1297,7 @@ int xh_make_main(int argc,char **argv) {
             if(goal&&*goal->value){if(!expand(&m,goal->value,0,expanded,0)){count=words(&m,expanded,&goals,0);if(count!=1)fail(&m,".DEFAULT_GOAL must name one target",0);else {if(!word_push(&m,&targets,nt,copy(&m,goals[0])))nt++;}}}
             else if(m.first){if(!word_push(&m,&targets,nt,m.first))nt++;}else fail(&m,"no default target",0);
         }
+        if(!m.error&&reuse)apply_reuse(&m,reuse);
         if(!m.error)for(i=0;i<nt;i++)if(build(&m,targets[i],0)){rc=1;if(!m.keep)break;}
     }
     if(m.error)rc=1;if(chdir(cwd))rc=1;

@@ -109,6 +109,8 @@ NuttX 锁定 WAMR 的普通 linear 路径会物理分配初始大小，并保留
 
 同一7MiB主线另修复依赖文件提前发布：正常TU在PP时以FsSpool串流准备并立即关闭，编译/对象失败销毁临时依赖，成功才发布正式依赖。单TU元数据约FsSpool+精确目标路径，最多64 pending仅多TU IPO按需堆分配，无静态64KiB数组/长文本缓存；临时磁盘和stdio成本另计，不声称RAM净减。deps-only保持PP时发布、stdout不可rollback。对象成功而依赖发布失败明确报告中间态并保对象，不删除旧输出、无pair atomic保证。公共frontend无外scope时自管阶段发布，有外scope时加入以保原API；IR序列化失败同样不发布正式依赖。7MiB模块0c3f220eb91d62d72103d8db2d4cd2f885a4514efb1b6fe7dd590b2896659436（1095350字节）真实WASI失败修复/仅重试TU、旧对象与依赖保护、deps-only、对象写拒绝和发布碰撞测试通过，原3项依赖回归通过；native未构，不冒称通过，未重跑完整140。板包尚无.P include、持久receipt及安全跨代恢复，本次不能称完整断点续编已实现。
 
+显式收据续编机制沿同一7MiB主线加入：compiler opt-in在对象与依赖成功后最后写不可覆盖XHRECEIPT1，记录真实source/allheaders/object/P内容SHA（MMD也含system headers）；有界C core单收据<=256KiB/2048输入、按需请求堆<=256KiB，小收据WASI约3780B、2048输入实测92814B，释放后0。原模块/ABI/packages/effectiveflags的完整perTU contract由受信计划绑定，默认不推断跨版本兼容，无receipt旧对象不自动认可。make --reuse-receipts需原资源门，完整验证计划后将兼容对象映射为old resolved引用，新logical路径必须未存在；失效为cache miss，新代编剩余并重新最终链接，拒force组合。真实7MiB模块daf0cf7ac3cb8cb6166d28feccc728bf87298fe7636814c2a650b5a0c886a8d8（1104059字节）9项恢复测试通过：三源首代失败后next只1CC+2LD、third全复用0CC+2LD，产物与fresh3CC+2LD整bytes同，旧代SHA/mtime不变；header/object/P/receipt/contract失效与隐式叶/计划负例均覆盖，资源11和进度7回归通过。旧make8项覆盖重建与NuttXnoReplace冲突保留未改断言。核心native/WASI9项及compiler真实3项通过；这不证明完整140 MPY收据图或MCU验收，板包生成器尚未接入。默认未开收据无快照/额外文件哈希，显式模式串行验证仍增加真实SD读取，临时receipt预算与make/resource存活量需合并测，不能称总峰仍只2MiB。未部署卡，未跳SHA/资源门，未复制host旧对象伪成功。
+
 函数级编译、持久 IR 外存和分阶段 arena 分区是后续方案；必须先证明跨函数符号、类型、优化及诊断引用的生命周期，不能直接按函数清空共享池。以上计量仅是 arena，规则解析堆、文件缓冲、临时登记节点和运行时开销另计。
 
 比较资源外置前后时，应保持相同编译器、优化参数、构建 profile 和输入功能，分别保存 JSON，再比较主模块 `file_bytes`、声明线性内存、静态数据结束地址以及各包资源大小。单纯主模块变小不能证明总 RAM 下降。
