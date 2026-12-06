@@ -153,11 +153,13 @@ class MakeCacheLifetimeTests(unittest.TestCase):
                 second = self.directory / 'second.bin'
                 if existing:
                     second.write_bytes(b'unchanged sentinel\n')
+                # Independent first outputs also support no-replace runtimes.
+                first = f'first-existing-{int(existing)}.elf'
                 result = self.run_make(
-                    'all: second.bin\nfirst.elf:\n\t' + self.link('first.elf') +
-                    '\n\tcp invalid.rules rules\nsecond.bin: first.elf\n\t' +
+                    f'all: second.bin\n{first}:\n\t' + self.link(first) +
+                    f'\n\tcp invalid.rules rules\nsecond.bin: {first}\n\t' +
                     self.link('second.bin', True) + '\n', success=False, force=True)
-                self.assertEqual((self.directory / 'first.elf').read_bytes(), elf)
+                self.assertEqual((self.directory / first).read_bytes(), elf)
                 self.assertEqual(result.stdout.count('xhlinker --target=arm'), 2)
                 self.assertIn(PARSE_ERROR, result.stderr)
                 if existing:

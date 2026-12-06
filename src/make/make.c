@@ -3,6 +3,7 @@
 #include "xh_driver.h"
 #include "xh_linker_cli.h"
 #include "xh_relocation.h"
+#include "xh_rule_cache.h"
 #include "xh_package.h"
 #include "xh_resource_manifest.h"
 #include <stdio.h>
@@ -916,6 +917,7 @@ static int execute_line(Make *m,char *expanded,int quiet,int ignore) {
         if(n!=3)return fail(m,"cp requires source and destination",0);
         in=fopen(args[2],"rb");if(!in)rc=1;else {out=fopen(args[3],"wb");if(!out)rc=1;else {while((got=fread(buf,1,sizeof(buf),in))!=0)if(fwrite(buf,1,got,out)!=got){rc=1;break;}if(ferror(in))rc=1;if(fclose(out))rc=1;}fclose(in);}
     } else if(!strcmp(args[1],"xhlinker")) {
+        xh_rule_caches_release();
         rc=xh_linker_main(n,args+1);xh_relocation_release();
     } else {
         const char *root=getenv("XHCC_PACKAGE_ROOT");if(!root||!*root)root="packages";

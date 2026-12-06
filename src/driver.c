@@ -13,6 +13,7 @@
 #include "xh_package.h"
 #include "xh_package_options.h"
 #include "xh_elf_link.h"
+#include "xh_rule_cache.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -973,6 +974,7 @@ int xh_driver_main(int argc, char **argv) {
     for(i=0;i<driver.object_count;i++)if(same_path(o->output_path,driver.objects[i])){result=fail("link output would overwrite input: %s",driver.objects[i]);goto done;}
     link_request.output_path=o->output_path;
 #if XH_WITH_LINKER && !defined(XH_ADAPTER)
+    xh_rule_caches_release();
     mem_pool_reset();
     {
       XhElfLinkReport report;

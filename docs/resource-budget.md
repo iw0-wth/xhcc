@@ -101,6 +101,10 @@ NuttX 锁定 WAMR 的普通 linear 路径会物理分配初始大小，并保留
 
 据此独立构建arena3MiB/linear7MiB（初始最大112页）完整alltarget NuttX候选，SHA55340c9087c483ee22e70764092aaab0a2e50b2605009110be963ecff15d2f83，1091485字节，静态结束4857516；未改默认大档或板卡。fresh完整140对象全部有效且SHA同参考，140个最终arena报告最高2812752/3145728余332976；但首次148输入内部ELF链接allocation failed，无ELF/BIN、未执行第二链接及noop，固定4605项输入不变。先前观测flag顺序setup错误0对象另保，未作预算失败。该结果证明编译阶段3MiB池可支撑此140图，不能宣完整7MiB任务成功，也不能将arena和linear各降1MiB重复相加为省2MiB。候选未部署、未启动固件probe，下一步定位链接分配；原卡资源门v2版本不变。
 
+7MiB首次链接失败的私有诊断定位到pass2重读compile.o：请求139161字节、linker used1772667/peak1807428，make live284041；非4MiB linker requested cap拒绝。仅进入独立链接前释放可重载规则缓存的同布局控制恢复fresh140/双148链接与noop；编译期间继续复用，避免每TU重读SPI。生产通用xh_rule_caches_release保留路径与package/program配置，依赖记录先释放、template最后；make builtin linker前及driver现代纯对象链接前调用，公共core/legacy路径缓存语义未自动改变。新增6项及原5项生命周期测试通过，旧fixture只隔离no-replace子用例输出名。
+
+无插桩生产NuttX候选SHA148a4ae66efcfde1232c5ce80ec9cb49249cd9151ddb30931b59015e8928cacc（1091543字节），arena3MiB/linear7MiB初始最大112页、静态结束4857516，fresh140与两条148输入ELF/BIN链接全部成功（264.343秒）；142产物字节同参考、PT_LOAD/BIN一致，noop0/0（4.859秒）输出SHA/mtime稳定，4605固定输入不变。全140 TU arena最高2812752，余332976；线性预算真正减少1MiB，不把其中arena减少重复加算。新固件独立自然Reset和六阶段REPL均通过，data8016/BSS2512 CPU写覆盖、LMA/VMA及清零正确，全部父输入摘要不变。当前为Wasmtime构建与ARM仿真验证，未部署卡，仍需板端12MiB总PSRAM验收。
+
 函数级编译、持久 IR 外存和分阶段 arena 分区是后续方案；必须先证明跨函数符号、类型、优化及诊断引用的生命周期，不能直接按函数清空共享池。以上计量仅是 arena，规则解析堆、文件缓冲、临时登记节点和运行时开销另计。
 
 比较资源外置前后时，应保持相同编译器、优化参数、构建 profile 和输入功能，分别保存 JSON，再比较主模块 `file_bytes`、声明线性内存、静态数据结束地址以及各包资源大小。单纯主模块变小不能证明总 RAM 下降。
