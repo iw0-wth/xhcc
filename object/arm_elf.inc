@@ -1,6 +1,6 @@
 /* Included by backend_arm.c: consume the real assembler labels/references and
- * IR initializers, never the lossy ARKOBJ export. All scratch storage is arena
- * allocated in proportion to this translation unit. ELF32 little endian REL. */
+ * IR initializers, never the lossy ARKOBJ export. Metadata and data scratch are
+ * arena allocated; serialization uses a bounded spool. ELF32 little endian REL. */
 #include "flash_fs.h"
 #include "xh_object_rules.h"
 #include "xh_arm_thumb1.h"
@@ -14,12 +14,23 @@ static int xh_find(XhSym *s,int n,const char *name){int i;for(i=0;i<n;i++)if(ark
 static int xh_sym(XhSym *s,int *n,int cap,const char *name){int i=xh_find(s,*n,name);if(i>=0)return i;if(*n>=cap)return -1;i=(*n)++;s[i].name=name;s[i].value=s[i].size=0;s[i].sec=0;s[i].bind=1;s[i].type=0;return i;}
 static int xh_rel(XhRel *r,int *n,int cap,unsigned off,int sym,int type,int sec){if(*n>=cap||sym<0)return -1;r[*n].off=off;r[*n].sym=sym;r[*n].type=type;r[*n].sec=sec;(*n)++;return 0;}
 static void xh_mov_zero(unsigned char *p){unsigned h=p[0]|((unsigned)p[1]<<8),l=p[2]|((unsigned)p[3]<<8);h&=~0x40fu;l&=~0x70ffu;xh_w16(p,h);xh_w16(p+2,l);}
+/* Keep every append inside the precomputed layout; append succeeds with zero. */
+static int xh_elf_append(FsSpool *spool,const unsigned char *p,unsigned size,unsigned total){
+    if(spool->size>total||size>total-spool->size)return -1;
+    return fs_spool_append(spool,p,size);
+}
+static int xh_elf_pad(FsSpool *spool,unsigned end,unsigned total){
+    const unsigned char zero[64]={0};
+    if(end>total||spool->size>end)return -1;
+    while(spool->size<end){unsigned n=end-spool->size;if(n>sizeof(zero))n=sizeof(zero);if(xh_elf_append(spool,zero,n,total))return -1;}
+    return 0;
+}
 int xhcc_arm_write_elf(const char *path,unsigned char *code,int code_len){
     /* Raw assembly has no IR data layout contract. The public driver rejects it. */
     ArmAsm *a=&xh_elf_asm;IrProgram *p=xh_elf_prog;
     int i,j,n=0,nr=0,cap=a->label_count+a->set_count+a->ref_count+(p?p->global_count*3:0)+32;
     int rcap=a->ref_count*2+(p?p->func_count*2:0)+16,local_count=1;unsigned dsize=0,bsize=0,dalign=8,balign=8,total,strsz=1,stroff=0;
-    XhSym *s;XhRel *r;unsigned char *data,*out;int *gidx;unsigned *goff;XhSec *sec;int nsec=14,custom_count=0;char *names;unsigned names_size;const char **custom_names;
+    XhSym *s;XhRel *r;unsigned char *data;int *gidx;unsigned *goff;XhSec *sec;int nsec=14,custom_count=0;char *names;unsigned names_size;const char **custom_names;
     const char base_names[]="\0.text\0.data\0.bss\0.rel.text\0.rel.data\0.symtab\0.strtab\0.shstrtab\0.ARM.attributes\0.init_array\0.fini_array\0.rel.init_array\0.rel.fini_array\0";
     /* ISA capability selects external aeabi bytes; never label Thumb-1 v7-M. */
     const XhObjectTarget*descriptor=xh_object_rules_get("arm");const unsigned char*attrs;unsigned attrs_size;
@@ -119,16 +130,52 @@ int xhcc_arm_write_elf(const char *path,unsigned char *code,int code_len){
     sec[11].name=92;sec[11].type=15;sec[11].flags=3;sec[11].align=4;sec[11].entsize=4;
     for(i=12;i<14;i++){sec[i].name=i==12?104:120;sec[i].type=9;sec[i].link=6;sec[i].info=i-2;sec[i].align=4;sec[i].entsize=8;}
     for(i=0;i<nr;i++){int rs=r[i].sec;if(rs>=10){int ri=rs<12?rs+2:rs+custom_count;sec[ri].size+=8;}}
-    total=52;for(i=1;i<nsec;i++){total=xh_align(total,sec[i].align);sec[i].off=total;if(i!=3)total+=sec[i].size;}total=xh_align(total,4);stroff=total;total+=nsec*40;
-    out=mem_pool_alloc(total);if(!out)goto fail;for(i=0;i<(int)total;i++)out[i]=0;
-    out[0]=127;out[1]='E';out[2]='L';out[3]='F';out[4]=(unsigned char)(descriptor->elf_class==64?2:1);out[5]=(unsigned char)descriptor->endian;out[6]=1;
-    xh_w16(out+16,1);xh_w16(out+18,descriptor->machine);xh_w32(out+20,1);xh_w32(out+32,stroff);xh_w32(out+36,descriptor->flags);xh_w16(out+40,52);xh_w16(out+46,40);xh_w16(out+48,nsec);xh_w16(out+50,8);
-    for(i=0;i<code_len;i++)out[sec[1].off+i]=code[i];for(i=0;i<(int)dsize;i++)out[sec[2].off+i]=data[i];for(i=0;i<p->global_count;i++){XhSym*z=&s[gidx[i]];if(z->sec>=14&&z->sec<nsec)for(j=0;j<(int)z->size;j++)out[sec[z->sec].off+z->value+j]=data[goff[i]+j];}
-    strsz=1;for(i=0;i<n;i++){unsigned char *v=out+sec[6].off+s[i].index*16;int len=ark_strlen(s[i].name)+1;xh_w32(v,strsz);xh_w32(v+4,s[i].value);xh_w32(v+8,s[i].size);v[12]=(unsigned char)((s[i].bind<<4)|s[i].type);xh_w16(v+14,(unsigned)s[i].sec);for(j=0;j<len;j++)out[sec[7].off+strsz+j]=(unsigned char)s[i].name[j];strsz+=(unsigned)len;}
-    {unsigned*rp=mem_pool_alloc(nsec*(int)sizeof(unsigned));if(!rp)goto fail;for(i=0;i<nsec;i++)rp[i]=sec[i].off;for(i=0;i<nr;i++){int rs=r[i].sec,ri=rs==1?4:rs==2?5:rs<12?rs+2:rs+custom_count;unsigned type;unsigned char*v=out+rp[ri];if(xh_object_rules_relocation(descriptor,(unsigned)r[i].type,&type))return ARK_ERR_CODEGEN;xh_w32(v,r[i].off);xh_w32(v+4,((unsigned)s[r[i].sym].index<<8)|type);rp[ri]+=8;}}
-    for(i=0;i<(int)names_size;i++)out[sec[8].off+i]=(unsigned char)names[i];
-    for(i=0;i<(int)attrs_size;i++)out[sec[9].off+i]=attrs[i];
-    for(i=1;i<nsec;i++){unsigned char *v=out+stroff+i*40;xh_w32(v,sec[i].name);xh_w32(v+4,sec[i].type);xh_w32(v+8,sec[i].flags);xh_w32(v+16,sec[i].off);xh_w32(v+20,sec[i].size);xh_w32(v+24,sec[i].link);xh_w32(v+28,sec[i].info);xh_w32(v+32,sec[i].align);xh_w32(v+36,sec[i].entsize);}
-    if(fs_write_file(path,out,(int)total)!=(int)total){diag_tool(DIAG_SEV_ERROR,path,"cannot write ELF object",0,0,0,0,0,0);return ARK_ERR_IO;}return ARK_OK;
+    /* The adapter's existing INT_MAX file contract also bounds padding/records.
+     * Validate layout and relocation descriptors before creating any output. */
+    total=52;for(i=1;i<nsec;i++){unsigned al=sec[i].align;if(!al||(al&(al-1))||al-1>0x7fffffffu-total)goto fail;total=xh_align(total,al);sec[i].off=total;if(i!=3){if(sec[i].size>0x7fffffffu-total)goto fail;total+=sec[i].size;}}
+    if(total>0x7ffffffcu||(unsigned)nsec>(0x7fffffffu-xh_align(total,4))/40)goto fail;
+    total=xh_align(total,4);stroff=total;total+=(unsigned)nsec*40;
+    for(i=0;i<nr;i++){unsigned type;int rs=r[i].sec,ri=rs==1?4:rs==2?5:rs<12?rs+2:rs+custom_count;
+        if(ri<1||ri>=nsec||r[i].sym<0||r[i].sym>=n)goto fail;
+        if(xh_object_rules_relocation(descriptor,(unsigned)r[i].type,&type))return ARK_ERR_CODEGEN;
+    }
+    /* Custom globals occur in increasing section-relative offset in original
+     * global order. Their original .data copies remain part of the file too. */
+    for(i=14;i<14+custom_count;i++){unsigned end=0;for(j=0;j<p->global_count;j++){XhSym*z=&s[gidx[j]];if(z->sec!=i)continue;if(z->value<end||z->value>sec[i].size||z->size>sec[i].size-z->value||goff[j]>dsize||z->size>dsize-goff[j])goto fail;end=z->value+z->size;}}
+    {
+        FsSpool spool={0};unsigned char header[52]={0};int rc=ARK_ERR_IO;
+        header[0]=127;header[1]='E';header[2]='L';header[3]='F';header[4]=(unsigned char)(descriptor->elf_class==64?2:1);header[5]=(unsigned char)descriptor->endian;header[6]=1;
+        xh_w16(header+16,1);xh_w16(header+18,descriptor->machine);xh_w32(header+20,1);xh_w32(header+32,stroff);xh_w32(header+36,descriptor->flags);xh_w16(header+40,52);xh_w16(header+46,40);xh_w16(header+48,nsec);xh_w16(header+50,8);
+        /* stdout still needs bounded external storage; honor XHCC_TMPDIR. */
+        if(fs_spool_create(&spool,path,path&&path[0]=='-'&&!path[1]?0:path)||xh_elf_append(&spool,header,sizeof(header),total))goto io_done;
+        for(i=1;i<nsec;i++){
+            if(xh_elf_pad(&spool,sec[i].off,total))goto io_done;
+            if(i==3)continue; /* NOBITS still has the original aligned offset. */
+            if(i==1){if(xh_elf_append(&spool,code,(unsigned)code_len,total))goto io_done;}
+            else if(i==2){if(xh_elf_append(&spool,data,dsize,total))goto io_done;}
+            else if(sec[i].type==9){
+                /* Old rp[] appended each matching r[] entry in discovery order. */
+                for(j=0;j<nr;j++){int rs=r[j].sec,ri=rs==1?4:rs==2?5:rs<12?rs+2:rs+custom_count;if(ri==i){unsigned char v[8];unsigned type;if(xh_object_rules_relocation(descriptor,(unsigned)r[j].type,&type))goto io_done;xh_w32(v,r[j].off);xh_w32(v+4,((unsigned)s[r[j].sym].index<<8)|type);if(xh_elf_append(&spool,v,sizeof(v),total))goto io_done;}}
+            }else if(i==6){
+                if(xh_elf_pad(&spool,sec[i].off+16,total))goto io_done;
+                /* Indices put locals first; st_name retains original s[] order. */
+                {int bind;for(bind=0;bind<2;bind++){unsigned nameoff=1;for(j=0;j<n;j++){if((s[j].bind!=0)==bind){unsigned char v[16]={0};xh_w32(v,nameoff);xh_w32(v+4,s[j].value);xh_w32(v+8,s[j].size);v[12]=(unsigned char)((s[j].bind<<4)|s[j].type);xh_w16(v+14,(unsigned)s[j].sec);if(xh_elf_append(&spool,v,sizeof(v),total))goto io_done;}nameoff+=(unsigned)ark_strlen(s[j].name)+1;}}}
+            }else if(i==7){if(xh_elf_pad(&spool,sec[i].off+1,total))goto io_done;for(j=0;j<n;j++)if(xh_elf_append(&spool,(const unsigned char*)s[j].name,(unsigned)ark_strlen(s[j].name)+1,total))goto io_done;}
+            else if(i==8){if(xh_elf_append(&spool,(const unsigned char*)names,names_size,total))goto io_done;}
+            else if(i==9){if(xh_elf_append(&spool,attrs,attrs_size,total))goto io_done;}
+            else if(i>=14&&i<14+custom_count){for(j=0;j<p->global_count;j++){XhSym*z=&s[gidx[j]];if(z->sec==i){if(xh_elf_pad(&spool,sec[i].off+z->value,total)||xh_elf_append(&spool,data+goff[j],z->size,total))goto io_done;}}}
+            if(xh_elf_pad(&spool,sec[i].off+sec[i].size,total))goto io_done;
+        }
+        if(xh_elf_pad(&spool,stroff+40,total))goto io_done;
+        for(i=1;i<nsec;i++){unsigned char v[40]={0};xh_w32(v,sec[i].name);xh_w32(v+4,sec[i].type);xh_w32(v+8,sec[i].flags);xh_w32(v+16,sec[i].off);xh_w32(v+20,sec[i].size);xh_w32(v+24,sec[i].link);xh_w32(v+28,sec[i].info);xh_w32(v+32,sec[i].align);xh_w32(v+36,sec[i].entsize);if(xh_elf_append(&spool,v,sizeof(v),total))goto io_done;}
+        if(spool.size!=total||fs_spool_finish(&spool))goto io_done;
+        if(path&&path[0]=='-'&&!path[1]){unsigned char chunk[256];int got;if(fs_spool_rewind(&spool))goto io_done;while((got=fs_spool_read(&spool,chunk,sizeof(chunk)))>0)if(fs_write_file(path,chunk,got)!=got)goto io_done;if(got<0)goto io_done;}
+        else if(fs_spool_publish(&spool,path))goto io_done;
+        rc=ARK_OK;
+    io_done:
+        fs_spool_destroy(&spool);
+        if(rc!=ARK_OK)diag_tool(DIAG_SEV_ERROR,path,"cannot write ELF object",0,0,0,0,0,0);
+        return rc;
+    }
 fail:diag_tool(DIAG_SEV_ERROR,path,"ELF object exceeds memory or unsupported initializer",0,0,0,0,0,0);return ARK_ERR_CODEGEN;
 }
