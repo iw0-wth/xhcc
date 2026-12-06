@@ -111,6 +111,8 @@ NuttX 锁定 WAMR 的普通 linear 路径会物理分配初始大小，并保留
 
 显式收据续编机制沿同一7MiB主线加入：compiler opt-in在对象与依赖成功后最后写不可覆盖XHRECEIPT1，记录真实source/allheaders/object/P内容SHA（MMD也含system headers）；有界C core单收据<=256KiB/2048输入、按需请求堆<=256KiB，小收据WASI约3780B、2048输入实测92814B，释放后0。原模块/ABI/packages/effectiveflags的完整perTU contract由受信计划绑定，默认不推断跨版本兼容，无receipt旧对象不自动认可。make --reuse-receipts需原资源门，完整验证计划后将兼容对象映射为old resolved引用，新logical路径必须未存在；失效为cache miss，新代编剩余并重新最终链接，拒force组合。真实7MiB模块daf0cf7ac3cb8cb6166d28feccc728bf87298fe7636814c2a650b5a0c886a8d8（1104059字节）9项恢复测试通过：三源首代失败后next只1CC+2LD、third全复用0CC+2LD，产物与fresh3CC+2LD整bytes同，旧代SHA/mtime不变；header/object/P/receipt/contract失效与隐式叶/计划负例均覆盖，资源11和进度7回归通过。旧make8项覆盖重建与NuttXnoReplace冲突保留未改断言。核心native/WASI9项及compiler真实3项通过；这不证明完整140 MPY收据图或MCU验收，板包生成器尚未接入。默认未开收据无快照/额外文件哈希，显式模式串行验证仍增加真实SD读取，临时receipt预算与make/resource存活量需合并测，不能称总峰仍只2MiB。未部署卡，未跳SHA/资源门，未复制host旧对象伪成功。
 
+真实140TU收据分代验证随后在同一7MiB模块daf0上通过：A从空目录完成32个真实对象及收据后recipe受控报错（非产品异常）；B验证32份旧收据、仅编剩余108对象并两次148输入内部链接；C验证140份跨A/B收据、零编译仍执行两次新148输入链接。B/C ELF/BIN均逐字节同参考，全部140对象同参考、PT_LOAD/BIN一致，旧A/B文件SHA及mtime不变、4612固定输入不变。140个perTU keys及三份计划独立与通用host工具对照一致，计划与Makefile进入新资源门、全部旧4087声明/49输出/21目录保留；缓存对象/收据不当mandatory inputs，仍由C core全内容核验。最大真实收据4934字节、48个input头，只是尺寸观察，未仪表测本次make/core额外堆峰，不能拿单元小值替代。主线新工具后置仅增加%/DEL路径早拒，算法与140keys不变，运行期冻结09a2工具与源码后置7121身份分开记录；本轮卡包固定已验证09a2。板包预置001→002一次恢复，多次失败后的混合来源需host planner生成新代，尚非纯MCU无限候选链。此为Wasmtime真实工程续编功能证据，不是板上完整MPY或12MiB物理PSRAM验收。
+
 函数级编译、持久 IR 外存和分阶段 arena 分区是后续方案；必须先证明跨函数符号、类型、优化及诊断引用的生命周期，不能直接按函数清空共享池。以上计量仅是 arena，规则解析堆、文件缓冲、临时登记节点和运行时开销另计。
 
 比较资源外置前后时，应保持相同编译器、优化参数、构建 profile 和输入功能，分别保存 JSON，再比较主模块 `file_bytes`、声明线性内存、静态数据结束地址以及各包资源大小。单纯主模块变小不能证明总 RAM 下降。
