@@ -105,6 +105,8 @@ NuttX 锁定 WAMR 的普通 linear 路径会物理分配初始大小，并保留
 
 无插桩生产NuttX候选SHA148a4ae66efcfde1232c5ce80ec9cb49249cd9151ddb30931b59015e8928cacc（1091543字节），arena3MiB/linear7MiB初始最大112页、静态结束4857516，fresh140与两条148输入ELF/BIN链接全部成功（264.343秒）；142产物字节同参考、PT_LOAD/BIN一致，noop0/0（4.859秒）输出SHA/mtime稳定，4605固定输入不变。全140 TU arena最高2812752，余332976；线性预算真正减少1MiB，不把其中arena减少重复加算。新固件独立自然Reset和六阶段REPL均通过，data8016/BSS2512 CPU写覆盖、LMA/VMA及清零正确，全部父输入摘要不变。当前为Wasmtime构建与ARM仿真验证，未部署卡，仍需板端12MiB总PSRAM验收。
 
+后续next诊断沿同一7MiB/3MiB候选主线推进，非源码分叉：资源门保原reason/path并追加首失败operation、saved_errno、64位bytes_read/expected_bytes与真实type/Windows错误，清理不覆盖首读错误；无每记录新分配、预算及SHA语义不变。可选XHCC_MAKE_PROGRESS=1默认关闭，提供tool/builtin/link begin/end和overall code/计数，dry-run仅planned，ignored失败不改变原overall语义，不新增时钟依赖。资源故障注入native/WASI各5项、原manifest各15项及效率各3项通过；新make进度7项通过，通用可覆盖profile原make40项通过。NuttX no-replace配置下旧make8项覆盖重建预期冲突另保，不当产品回归或放宽断言。新7MiB模块a2cbb056b8777fbb3641c8979233fec72215cb5681ca61c5276592283fa42bbb（1094522字节）通过完整4342资源门dry-run，overall code0/started0/planned142；本次只诊断变化未重跑全140或板测。父目录fd缓存仅审计，本轮不落地：NuttX openat/fstatat仍恢复全路径，收益/capability/符号链接语义未证，不把API存在当成提速依据。
+
 函数级编译、持久 IR 外存和分阶段 arena 分区是后续方案；必须先证明跨函数符号、类型、优化及诊断引用的生命周期，不能直接按函数清空共享池。以上计量仅是 arena，规则解析堆、文件缓冲、临时登记节点和运行时开销另计。
 
 比较资源外置前后时，应保持相同编译器、优化参数、构建 profile 和输入功能，分别保存 JSON，再比较主模块 `file_bytes`、声明线性内存、静态数据结束地址以及各包资源大小。单纯主模块变小不能证明总 RAM 下降。

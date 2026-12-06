@@ -7,6 +7,8 @@ xhccm make [TOOL] [-f file] [-C dir] [--resource-manifest FILE] [-n/-B/-s/-k] [N
 xhccm arm-none-eabi-gcc -c source.c -o source.o
 ```
 
+Optional `XHCC_MAKE_PROGRESS=1` emits stderr command begin/end events and a final `overall code=...` with started, succeeded, failed, ignored-failure and planned counts. It is disabled by default and does not change exit codes. Events include the logical target and available input/output paths, never source contents. Builtins, generic compiler tools and explicit linker ELF/BIN events are distinguished; a compiler alias is conservatively labelled `phase=tool`. Dry-run recipes are `planned` and do not count as started or succeeded. No wall-clock timing claim is made by these events; the serial collector may add timestamps. Resource failures can therefore finish with zero commands started even when a background NSH prompt returned earlier.
+
 The first form runs make; all other invocations call `xh_driver_main` directly. An optional [resource manifest](prepared-project-resources.md) validates declared input/output bytes and directory membership before parsing. Only verified output targets become satisfied leaves; no generators execute through this option. The host tool fingerprints already prepared files, while project-specific producer/profile closure remains the caller's responsibility.
 The optional leading TOOL is recognized through package discovery, including
 package-provided names. It supplies the default `CC` (otherwise

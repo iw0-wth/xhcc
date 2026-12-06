@@ -33,7 +33,22 @@
 #endif
 /* Allocation headers count toward the bound; libc metadata does not. */
 typedef union MemHead { size_t size; void *alignment; long double ld; } MemHead;
-typedef struct Budget { size_t live; } Budget;
+typedef struct Failure {
+    const char *operation, *allocation;
+    char path[RM_PATH + 1];
+    int saved_errno;
+    unsigned long winerror, actual;
+    const char *actual_kind;
+    uint64_t bytes_read;
+    uint64_t expected_bytes;
+    int expected_known;
+} Failure;
+static void failure(Failure *d, const char *op, const char *path, int err) {
+    if (d->operation) return;
+    d->operation = op; d->saved_errno = err;
+    snprintf(d->path, sizeof(d->path), "%s", path ? path : "-");
+}
+typedef struct Budget { size_t live; Failure *failure; const char *path; } Budget;
 /* next fits the existing pointer-alignment padding on 32/64-bit targets.
  * Bucket links are one-based; zero is empty, 8192 remains representable. */
 typedef struct Record { char *path; uint16_t next; unsigned char kind; } Record;
@@ -101,9 +116,17 @@ struct XhResourceSet { size_t count; char *targets[RM_OUTPUTS]; };
 
 static void *take(Budget *b, size_t n) {
     MemHead *p;
-    if (n > RM_BYTES - sizeof(*p) || b->live > RM_BYTES - n - sizeof(*p)) return NULL;
-    p = (MemHead *)malloc(n + sizeof(*p));
-    if (!p) return NULL;
+    if (n > RM_BYTES - sizeof(*p) || b->live > RM_BYTES - n - sizeof(*p)) {
+        failure(b->failure, "alloc", b->path, 0);
+        b->failure->allocation = "budget"; return NULL;
+    }
+    errno = 0; p = (MemHead *)malloc(n + sizeof(*p));
+    if (!p) {
+        int saved = errno;
+        failure(b->failure, "alloc", b->path, saved ? saved : ENOMEM);
+        b->failure->allocation = saved ? "allocator" : "allocator_ENOMEM_fallback";
+        return NULL;
+    }
     p->size = n + sizeof(*p); b->live += p->size;
     return p + 1;
 }
@@ -164,20 +187,33 @@ static FILE *open_binary(const char *path) {
 }
 /* Do not follow a final symlink/reparse point. Parent paths are trusted author
  * paths, not a filesystem sandbox; concurrent mutation is outside this API. */
-static int kind_of(const char *path) {
+static int kind_of(const char *path, Failure *d, int file_size) {
 #ifdef _WIN32
     wchar_t wide[RM_PATH + 1]; DWORD attrs;
-    if (!wide_path(path, wide)) return 0;
+    (void)file_size;
+    if (!wide_path(path, wide)) {
+        DWORD saved = GetLastError(); failure(d, "lstat", path, 0); d->winerror = saved; return 0;
+    }
     attrs = GetFileAttributesW(wide);
-    if (attrs == INVALID_FILE_ATTRIBUTES ||
-        (attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE))) return 0;
+    if (attrs == INVALID_FILE_ATTRIBUTES) {
+        DWORD saved = GetLastError(); failure(d, "lstat", path, 0); d->winerror = saved; return 0;
+    }
+    d->actual = attrs; d->actual_kind = "windows_attrs";
+    if (attrs & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DEVICE)) {
+        failure(d, "type", path, 0); return 0;
+    }
+    /* Attributes do not supply a byte count; avoid an extra filesystem call. */
     return (attrs & FILE_ATTRIBUTE_DIRECTORY) ? 'D' : 'F';
 #else
     struct stat st;
-    if (lstat(path, &st)) return 0;
-    if (S_ISREG(st.st_mode)) return 'F';
+    if (lstat(path, &st)) { int saved = errno; failure(d, "lstat", path, saved); return 0; }
+    d->actual = (unsigned long)st.st_mode; d->actual_kind = "posix_mode";
+    if (S_ISREG(st.st_mode)) {
+        if (file_size && st.st_size >= 0) { d->expected_bytes = (uint64_t)st.st_size; d->expected_known = 1; }
+        return 'F';
+    }
     if (S_ISDIR(st.st_mode)) return 'D';
-    return 0;
+    failure(d, "type", path, 0); return 0;
 #endif
 }
 /* Keep enumeration native at the boundary; the digest loop consumes UTF-8. */
@@ -188,52 +224,69 @@ typedef struct Directory {
     int first;
     char name[RM_PATH + 1];
 } Directory;
-static int directory_open(Directory *dir, const char *path) {
+static int directory_open(Directory *dir, const char *path, Failure *d) {
     wchar_t pattern[RM_PATH + 3]; size_t n;
-    if (!wide_path(path, pattern)) return -1;
+    if (!wide_path(path, pattern)) { DWORD saved = GetLastError(); failure(d, "directory_open", path, 0); d->winerror = saved; return -1; }
     n = wcslen(pattern); pattern[n++] = L'/'; pattern[n++] = L'*'; pattern[n] = 0;
     dir->handle = FindFirstFileW(pattern, &dir->entry); dir->first = 1;
-    return dir->handle == INVALID_HANDLE_VALUE ? -1 : 0;
+    if (dir->handle == INVALID_HANDLE_VALUE) {
+        DWORD saved = GetLastError(); failure(d, "directory_open", path, 0); d->winerror = saved; return -1;
+    }
+    return 0;
 }
-static int directory_next(Directory *dir, const char **name) {
-    if (!dir->first && !FindNextFileW(dir->handle, &dir->entry))
-        return GetLastError() == ERROR_NO_MORE_FILES ? 0 : -1;
+static int directory_next(Directory *dir, const char **name, const char *path, Failure *d) {
+    if (!dir->first && !FindNextFileW(dir->handle, &dir->entry)) {
+        DWORD saved = GetLastError();
+        if (saved == ERROR_NO_MORE_FILES) return 0;
+        failure(d, "directory_next", path, 0); d->winerror = saved; return -1;
+    }
     dir->first = 0;
     if (!WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, dir->entry.cFileName,
-                            -1, dir->name, sizeof(dir->name), NULL, NULL)) return -1;
+                            -1, dir->name, sizeof(dir->name), NULL, NULL)) {
+        DWORD saved = GetLastError(); failure(d, "directory_next", path, 0); d->winerror = saved; return -1;
+    }
     *name = dir->name; return 1;
 }
 static int directory_close(Directory *dir) { return FindClose(dir->handle) ? 0 : -1; }
 #else
 typedef struct Directory { DIR *handle; } Directory;
-static int directory_open(Directory *dir, const char *path) {
-    dir->handle = opendir(path); return dir->handle ? 0 : -1;
+static int directory_open(Directory *dir, const char *path, Failure *d) {
+    dir->handle = opendir(path);
+    if (!dir->handle) { int saved = errno; failure(d, "directory_open", path, saved); return -1; }
+    return 0;
 }
-static int directory_next(Directory *dir, const char **name) {
+static int directory_next(Directory *dir, const char **name, const char *path, Failure *d) {
     struct dirent *de;
     /* errno is set by readdir on failure, preserved on EOF. */
     errno = 0; de = readdir(dir->handle);
-    if (!de) return errno ? -1 : 0;
+    if (!de) {
+        int saved = errno;
+        if (!saved) return 0;
+        failure(d, "directory_next", path, saved); return -1;
+    }
     *name = de->d_name; return 1;
 }
 static int directory_close(Directory *dir) { return closedir(dir->handle); }
 #endif
-static int file_hash(const char *path, char hex[65], Progress *p) {
+static int file_hash(const char *path, char hex[65], Progress *p, Failure *d) {
     unsigned char block[4096], digest[32]; size_t n;
-    FILE *f; XhSha256 ctx; int bad, type; clock_t t;
-    t = stamp(p); type = kind_of(path); ticks(&p->stat_ticks, t, p);
-    if (type != 'F') return -1;
-    t = stamp(p); f = open_binary(path); ticks(&p->open_ticks, t, p);
-    if (!f) return -1;
+    FILE *f; XhSha256 ctx; int type, saved; clock_t t;
+    t = stamp(p); type = kind_of(path, d, 1); ticks(&p->stat_ticks, t, p);
+    if (type != 'F') { failure(d, "type", path, 0); return -1; }
+    t = stamp(p); f = open_binary(path); saved = errno; ticks(&p->open_ticks, t, p);
+    if (!f) { failure(d, "open", path, saved); return -1; }
     t = stamp(p); xh_sha256_init(&ctx); ticks(&p->hash_ticks, t, p);
     for (;;) {
-        t = stamp(p); n = fread(block, 1, sizeof(block), f); ticks(&p->read_ticks, t, p);
-        if (!n) break;
+        t = stamp(p); n = fread(block, 1, sizeof(block), f); saved = errno;
+        d->bytes_read += n;
+        if (ferror(f)) failure(d, "read", path, saved);
+        ticks(&p->read_ticks, t, p);
         p->files_bytes += n;
+        if (d->operation || !n) break;
         t = stamp(p); xh_sha256_update(&ctx, block, n); ticks(&p->hash_ticks, t, p);
     }
-    bad = ferror(f); if (fclose(f)) bad = 1;
-    if (bad) return -1;
+    if (fclose(f)) { saved = errno; failure(d, "close", path, saved); }
+    if (d->operation) return -1;
     t = stamp(p); xh_sha256_final(&ctx, digest); xh_sha256_hex(digest, hex);
     ticks(&p->hash_ticks, t, p); return 0;
 }
@@ -244,16 +297,16 @@ static int entry_cmp(const void *a, const void *b) {
     int c = memcmp(x, y, nx < ny ? nx : ny);
     return c ? c : (nx > ny) - (nx < ny);
 }
-static int directory_hash(Budget *b, const char *path, char hex[65]) {
+static int directory_hash(Budget *b, const char *path, char hex[65], Failure *d) {
     Directory dir; const char *name; char **names = NULL;
     char child[RM_PATH + 1]; unsigned char digest[32]; XhSha256 ctx;
     size_t n = 0, i; int result = -1, type;
-    if (kind_of(path) != 'D') return -1;
-    if (directory_open(&dir, path)) return -1;
+    if (kind_of(path, d, 0) != 'D') { failure(d, "type", path, 0); return -1; }
+    if (directory_open(&dir, path, d)) return -1;
     names = (char **)take(b, RM_RECORDS * sizeof(*names)); if (!names) goto done;
     for (;;) {
         size_t len;
-        int next = directory_next(&dir, &name);
+        int next = directory_next(&dir, &name, path, d);
         if (next < 0) goto done;
         if (!next) break;
         if (!strcmp(name, ".") || !strcmp(name, "..")) continue;
@@ -261,7 +314,8 @@ static int directory_hash(Budget *b, const char *path, char hex[65]) {
         if (n == RM_RECORDS || !len || strpbrk(name, "\t\r\n\\:") || !utf8((const unsigned char *)name)) goto done;
         if (strlen(path) + 1 + len > RM_PATH) goto done;
         snprintf(child, sizeof(child), "%s/%s", path, name);
-        type = kind_of(child); if (!type) goto done;
+        type = kind_of(child, d, 0); if (!type) goto done;
+        b->path = child;
         names[n] = (char *)take(b, len + 4); if (!names[n]) goto done;
         names[n][0] = (char)type; names[n][1] = '\t';
         memcpy(names[n] + 2, name, len); names[n][len + 2] = '\n'; names[n][len + 3] = 0; ++n;
@@ -271,13 +325,22 @@ static int directory_hash(Budget *b, const char *path, char hex[65]) {
     for (i = 0; i < n; ++i) xh_sha256_update(&ctx, names[i], strlen(names[i]));
     xh_sha256_final(&ctx, digest); xh_sha256_hex(digest, hex); result = 0;
 done:
-    if (directory_close(&dir)) result = -1;
+    if (directory_close(&dir)) {
+#ifdef _WIN32
+        DWORD saved = GetLastError();
+        if (!d->operation) { failure(d, "close", path, 0); d->winerror = saved; }
+#else
+        int saved = errno; failure(d, "close", path, saved);
+#endif
+        result = -1;
+    }
+    if (result && !d->operation) failure(d, "type", path, 0);
     for (i = 0; i < n; ++i) drop(b, names[i]);
     drop(b, names); return result;
 }
 
 int xh_resources_load(const char *manifest, XhResourceSet **out, char *error, size_t cap) {
-    Budget b = {0}; FILE *f = NULL; Record *records = NULL; XhResourceSet *set = NULL;
+    Failure detail = {0}; Budget b = {0, &detail, manifest}; FILE *f = NULL; Record *records = NULL; XhResourceSet *set = NULL;
     uint16_t *buckets = NULL; Progress progress; size_t completed = 0; int saved_errno = 0;
     char line[2048], actual[65]; size_t used = 0, bytes = 0, count = 0, dirs = 0, i;
     unsigned lineno = 0; int c, status = -1;
@@ -287,7 +350,8 @@ int xh_resources_load(const char *manifest, XhResourceSet **out, char *error, si
     *out = NULL;
     if (!manifest || (!error && cap)) return fail(error, cap, why, NULL);
     progress_init(&progress);
-    f = open_binary(manifest); if (!f) return fail(error, cap, "cannot read manifest", manifest);
+    f = open_binary(manifest);
+    if (!f) { int saved = errno; failure(&detail, "open", manifest, saved); why = "cannot read manifest"; badpath = manifest; goto done; }
     records = (Record *)take(&b, RM_RECORDS * sizeof(*records) + RM_BUCKETS * sizeof(*buckets));
     set = (XhResourceSet *)take(&b, sizeof(*set));
     if (!records || !set) { why = "allocation limit or failure"; goto done; }
@@ -304,7 +368,7 @@ int xh_resources_load(const char *manifest, XhResourceSet **out, char *error, si
             line[used++] = (char)c;
         }
         if (c == EOF) {
-            if (ferror(f)) { why = "manifest read error"; goto done; }
+            if (ferror(f)) { int saved = errno; failure(&detail, "read", manifest, saved); detail.bytes_read = bytes; why = "manifest read error"; goto done; }
             if (used) { why = "missing final newline"; goto done; }
             break;
         }
@@ -326,28 +390,47 @@ int xh_resources_load(const char *manifest, XhResourceSet **out, char *error, si
                 why = "duplicate record"; goto done;
             }
         ticks(&progress.dedup_ticks, t, &progress);
+        b.path = path;
         records[count].path = copy(&b, path); if (!records[count].path) { why = "allocation limit or failure"; goto done; }
         records[count].kind = kind; records[count].next = buckets[bucket];
         buckets[bucket] = (uint16_t)(count + 1); ++count;
         badpath = records[count - 1].path;
         errno = 0; t = stamp(&progress);
-        c = kind == 'D' ? directory_hash(&b, path, actual) : file_hash(path, actual, &progress);
+        c = kind == 'D' ? directory_hash(&b, path, actual, &detail) : file_hash(path, actual, &progress, &detail);
         if (kind == 'D') ticks(&progress.dir_ticks, t, &progress);
-        if (c) { saved_errno = errno; why = "cannot hash resource (type, I/O or allocation limit)"; goto done; }
-        if (strcmp(hash, actual)) { why = "digest mismatch"; goto done; }
+        if (c) { saved_errno = detail.saved_errno; why = "cannot hash resource (type, I/O or allocation limit)"; goto done; }
+        if (strcmp(hash, actual)) { failure(&detail, "verify_digest", path, 0); why = "digest mismatch"; goto done; }
         if (kind == 'D') ++dirs;
         if (kind == 'O') set->targets[set->count++] = records[count - 1].path;
-        badpath = NULL; ++completed;
+        badpath = NULL; memset(&detail, 0, sizeof(detail)); ++completed;
         if (progress.every && completed % progress.every == 0)
             progress_report(&progress, completed, path, "running", 0);
     }
     if (!lineno) { why = "empty manifest"; goto done; }
-    if (fclose(f)) { f = NULL; why = "manifest close error"; goto done; } f = NULL;
+    if (fclose(f)) { int saved = errno; failure(&detail, "close", manifest, saved); f = NULL; why = "manifest close error"; goto done; } f = NULL;
     for (i = 0; i < count; ++i) if (records[i].kind != 'O') drop(&b, records[i].path);
     drop(&b, records); records = NULL; *out = set; set = NULL; status = 0;
 done:
+    if (detail.operation) saved_errno = detail.saved_errno;
     progress_report(&progress, completed, badpath, status ? "failed" : "done", saved_errno);
-    if (status) fail(error, cap, why, badpath);
+    if (status) {
+        fail(error, cap, why, badpath);
+        if (detail.operation && error && cap) {
+            size_t len = strlen(error); char expected[32];
+            if (detail.expected_known) snprintf(expected, sizeof(expected), "%llu", (unsigned long long)detail.expected_bytes);
+            else strcpy(expected, "unknown");
+            if (len < cap) snprintf(error + len, cap - len,
+                " operation=%s path=%s saved_errno=%d bytes_read=%llu expected_bytes=%s",
+                detail.operation, detail.path, detail.saved_errno, (unsigned long long)detail.bytes_read, expected);
+            len = strlen(error);
+            if (detail.actual_kind && !strcmp(detail.operation, "type") && len < cap)
+                snprintf(error + len, cap - len, " actual_%s=0x%lx", detail.actual_kind, detail.actual);
+            len = strlen(error);
+            if (detail.winerror && len < cap) snprintf(error + len, cap - len, " saved_winerror=%lu", detail.winerror);
+            len = strlen(error);
+            if (detail.allocation && len < cap) snprintf(error + len, cap - len, " allocation=%s", detail.allocation);
+        }
+    }
     if (f) fclose(f);
     if (records) { for (i = 0; i < count; ++i) drop(&b, records[i].path); drop(&b, records); }
     drop(&b, set); return status;

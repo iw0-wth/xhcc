@@ -42,8 +42,43 @@ typedef struct Make {
     Mem *mem; size_t used, serial; Var *vars; Rule *rules,*last,*current;
     Node *nodes; VPath *vpaths; char *search_path; char *first,*phony,*precious; int error,dry,force,silent,keep,recipe_conflict,multi_rule,delete_on_error,command_failed,call_args;
     XhResourceSet *resources;
+    int progress; unsigned commands_started,succeeded,ignored_failures,planned;
 } Make;
+/* Opt-in diagnostics only: per-invocation state, no clock or target assumptions. */
+static void progress_path(const char *key,const char *value) {
+    const unsigned char *p=(const unsigned char *)value;
+    fprintf(stderr," %s=\"",key);
+    for(;*p;p++) {if(*p=='\\'||*p=='\"')fputc('\\',stderr);
+        if(*p<32||*p==127)fprintf(stderr,"\\x%02x",(unsigned)*p);else fputc(*p,stderr);}
+    fputc('"',stderr);
+}
+static void progress_command(Make *m,int n,char **args,int builtin,const char *target,const char *status,int code) {
+    int i;const char *format="elf",*input=0,*output=0;
+    if(!m->progress)return;
+    for(i=2;i<=n;i++) {
+        if(!strcmp(args[i],"--oformat")&&i<n)format=args[++i];
+        else if(!strncmp(args[i],"--oformat=",10))format=args[i]+10;
+        else if(!strcmp(args[i],"-o")&&i<n)output=args[++i];
+        else if(!strcmp(args[i],"-c")&&i<n&&args[i+1][0]!='-')input=args[i+1];
+    }
+    fprintf(stderr,"xhccm progress: tool=%s phase=%s",args[1],builtin?"builtin":!strcmp(args[1],"xhlinker")?"link":"tool");
+    if(!strcmp(args[1],"xhlinker"))fprintf(stderr," format=%s",!strcmp(format,"bin")?"binary":!strcmp(format,"elf")?"elf":!strcmp(format,"binary")?"binary":"unknown");
+    fprintf(stderr," status=%s code=%d",status,code);
+    if(target)progress_path("target",target);
+    if(input)progress_path("input",input);if(output)progress_path("output",output);
+    fputc('\n',stderr);fflush(stderr);
+}
+static int progress_overall(Make *m,int code) {
+    if(m->progress) {
+        fprintf(stderr,"xhccm progress: overall code=%d commands_started=%u succeeded=%u failed=%u ignored_failures=%u planned=%u\n",
+                code,m->commands_started,m->succeeded,m->commands_started-m->succeeded,m->ignored_failures,m->planned);
+        fflush(stderr);
+    }return code;
+}
 typedef struct Auto { const char *target,*first,*all,*stem,*newer,*order,*plus; } Auto;
+static void progress_begin(Make *m,int n,char **args,int builtin,const Auto *a) {
+    if(m->progress){m->commands_started++;progress_command(m,n,args,builtin,a?a->target:0,"begin",0);}
+}
 static int fail(Make *m,const char *what,const char *detail) {
     fprintf(stderr,"xhccm make: %s%s%s\n",what,detail?": ":"",detail?detail:"");
     m->error=1; return -1;
@@ -894,29 +929,40 @@ static int mkdir_p(char *s) {
 }
 static int execute_scoped(Make *m,const char *text,const Auto *a);
 static int execute(Make *m,const char *text,const Auto *a) {size_t mark=m->serial;int rc=execute_scoped(m,text,a);scope_end(m,mark,0);return rc;}
-static int execute_line(Make *m,char *expanded,int quiet,int ignore) {
-    char **args=0;int n,rc=0,i;
+static int execute_line(Make *m,char *expanded,int quiet,int ignore,const Auto *a) {
+    char **args=0;int n,rc=0,i,started=0,builtin=0;
     while(isspace((unsigned char)*expanded))expanded++;
     while(*expanded=='@'||*expanded=='-'||*expanded=='+'){if(*expanded=='@')quiet=1;else if(*expanded=='-')ignore=1;else return fail(m,"recursive recipe prefix unsupported",0);expanded++;while(*expanded==' '||*expanded=='\t')expanded++;}
     if(!*expanded)return 0;
     if(m->dry||(!quiet&&!m->silent)) {puts(expanded);fflush(stdout);}
     /* Dry-run prints expanded recipes without validating executable syntax. */
-    if(m->dry||*expanded=='#')return 0;
+    if(m->dry) {
+        if(m->progress&&*expanded!='#') {m->planned++;
+            fprintf(stderr,"xhccm progress: phase=recipe status=planned");
+            if(a&&a->target)progress_path("target",a->target);fputc('\n',stderr);fflush(stderr);}
+        return 0;
+    }
+    if(*expanded=='#')return 0;
     n=words(m,expanded,&args,1);if(n<0)return -1;if(!n)return 0;
     {char **with_tool=(char **)temporary(m,(n+2)*sizeof(char *));if(!with_tool)return -1;memcpy(with_tool+1,args,(n+1)*sizeof(char *));args=with_tool;}
     args[0]="xhccm";
+    builtin=!strcmp(args[1],"echo")||!strcmp(args[1],"mkdir")||!strcmp(args[1],"rm")||!strcmp(args[1],"cp");
+    if(builtin) {
+        if(!strcmp(args[1],"mkdir")&&(n<3||strcmp(args[2],"-p")))return fail(m,"only mkdir -p is supported",0);
+        if(!strcmp(args[1],"rm")&&(n<3||strcmp(args[2],"-f")))return fail(m,"only rm -f is supported",0);
+        if(!strcmp(args[1],"cp")&&n!=3)return fail(m,"cp requires source and destination",0);
+        progress_begin(m,n,args,1,a);started=1;
+    }
     if(!strcmp(args[1],"echo")) {for(i=2;i<=n;i++)printf("%s%s",i>2?" ":"",args[i]);putchar('\n');}
     else if(!strcmp(args[1],"mkdir")) {
-        if(n<3||strcmp(args[2],"-p"))return fail(m,"only mkdir -p is supported",0);
         for(i=3;i<=n;i++)if(mkdir_p(args[i])){rc=1;break;}
     } else if(!strcmp(args[1],"rm")) {
-        if(n<3||strcmp(args[2],"-f"))return fail(m,"only rm -f is supported",0);
         for(i=3;i<=n;i++)if(remove(args[i])&&errno!=ENOENT){rc=1;break;}
     } else if(!strcmp(args[1],"cp")) {
         FILE *in,*out;char buf[1024];size_t got;
-        if(n!=3)return fail(m,"cp requires source and destination",0);
         in=fopen(args[2],"rb");if(!in)rc=1;else {out=fopen(args[3],"wb");if(!out)rc=1;else {while((got=fread(buf,1,sizeof(buf),in))!=0)if(fwrite(buf,1,got,out)!=got){rc=1;break;}if(ferror(in))rc=1;if(fclose(out))rc=1;}fclose(in);}
     } else if(!strcmp(args[1],"xhlinker")) {
+        progress_begin(m,n,args,0,a);started=1;
         xh_rule_caches_release();
         rc=xh_linker_main(n,args+1);xh_relocation_release();
     } else {
@@ -928,7 +974,11 @@ static int execute_line(Make *m,char *expanded,int quiet,int ignore) {
         /* Validate the command itself, even when it resembles a C filename. */
         if(xh_package_has_tool(root,args[1])!=1) {
             fprintf(stderr,"xhccm make: unknown compiler/command: %s\n",args[1]);rc=1;
-        } else {rc=xh_driver_main(n+1,args);xh_relocation_release();}
+        } else {progress_begin(m,n,args,0,a);started=1;rc=xh_driver_main(n+1,args);xh_relocation_release();}
+    }
+    if(m->progress&&started) {
+        if(!rc)m->succeeded++;else if(ignore)m->ignored_failures++;
+        progress_command(m,n,args,builtin,a?a->target:0,rc?(ignore?"ignored":"failed"):"done",rc);
     }
     if(rc){fprintf(stderr,"xhccm make: recipe failed (%d)%s\n",rc,ignore?" (ignored)":"");if(!ignore){m->command_failed=1;return -1;}}
     return 0;
@@ -940,7 +990,7 @@ static int execute_scoped(Make *m,const char *text,const Auto *a) {
     if(!expanded||expand(m,text,a,expanded,0))return -1;
     line=expanded;
     do {size_t mark=m->serial;int rc;next=strchr(line,'\n');if(next)*next++=0;
-        rc=execute_line(m,line,quiet,ignore);scope_end(m,mark,0);if(rc)return -1;line=next;
+        rc=execute_line(m,line,quiet,ignore,a);scope_end(m,mark,0);if(rc)return -1;line=next;
     }while(line);
     return 0;
 }
@@ -1114,7 +1164,9 @@ done:
 }
 int xh_make_main(int argc,char **argv) {
     Make m;int i,rc=0,nt=0;char **targets=0,*file="Makefile",*manifest=0,cwd[PATH_LIMIT];Mem *p;
-    memset(&m,0,sizeof(m));if(!getcwd(cwd,sizeof(cwd)))return 1;
+    memset(&m,0,sizeof(m));
+    {const char *enabled=getenv("XHCC_MAKE_PROGRESS");m.progress=enabled&&!strcmp(enabled,"1");}
+    if(!getcwd(cwd,sizeof(cwd)))return progress_overall(&m,1);
     setvar(&m,"CC","arm-none-eabi-gcc",'=',0);
     if(variable(&m,"CC"))variable(&m,"CC")->is_default=1;
     if(argc&&argv[0][0]!='-'&&!strchr(argv[0],'=')&&
@@ -1164,7 +1216,7 @@ int xh_make_main(int argc,char **argv) {
     }
     if(m.error)rc=1;if(chdir(cwd))rc=1;
     xh_resources_free(m.resources);
-    while((p=m.mem)!=0){m.mem=p->next;free(p);}return rc;
+    while((p=m.mem)!=0){m.mem=p->next;free(p);}return progress_overall(&m,rc);
 }
 
 static int replacement_value(Make *m,char **outp,size_t *used,const char *to,const char *stem,size_t length) {if(reserve(m,outp,0))return -1;return replacement_impl(m,outp,used,to,stem,length);}

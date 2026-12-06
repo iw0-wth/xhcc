@@ -25,7 +25,13 @@ typedef struct XhResourceSet XhResourceSet;
  * Directory time includes its
  * enumeration and digest; file stat/open/read/SHA and dedup are separate.
  * Disabled diagnostics make no clock calls. No resource contents are printed.
- * Fixed I/O buffers add <8 KiB stack. Only output names survive success.
+ * Failure diagnostics preserve the first operation/path/saved_errno and byte
+ * counts (expected_bytes=unknown when unavailable). Type errors report native
+ * POSIX mode or Windows attributes; Windows API codes use saved_winerror, not
+ * a fabricated errno. Allocation failures distinguish budget from allocator;
+ * allocator_ENOMEM_fallback means malloc failed without setting errno.
+ * Fixed I/O buffers and one shared failure context add <8 KiB stack.
+ * Only output names survive success.
  * Returns 0 on success, -1 on failure; *out is NULL on failure. error may be
  * NULL if cap=0. All files remain untouched. Call after make's chdir(-C).
  * Trusts manifest author; this detects stale resources, not authenticity.
