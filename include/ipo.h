@@ -16,7 +16,11 @@
  * success *out_ir is the program (NULL for -E, which already wrote its
  * output) and *out_be the selected backend.  The caller resets the memory
  * pool once before the first unit and must not reset it between units when
- * the IR is shared. */
+ * the IR is shared. Direct XHCC frontend calls publish ordinary dependencies
+ * on frontend success, certifying that stage only. Callers may optionally own
+ * an xh_dependencies_begin/finish scope across frontend AND final emission;
+ * ark_compile and xh_frontend_to_ir provide this broader scope. -M/-MM still
+ * publish at PP completion. */
 int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
                       IrProgram **out_ir, const ArkBackend **out_be);
 

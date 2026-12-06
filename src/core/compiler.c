@@ -31,6 +31,7 @@
 #include "xh_source_reader.h"
 #include "xh_pp_stream.h"
 #include "xh_package.h"
+#include "xh_dependencies.h"
 #include "xh_engine_program.h"
 #include "xh_engine_c_adapter.h"
 #include "xh_engine_object.h"
@@ -2170,9 +2171,10 @@ int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
      * Output path is given by -MF, otherwise defaults to "<input>.d". */
     if (opts->gen_depend) {
 #ifdef XHCC
-        extern int xh_write_dependencies(const ArkOptions *);
-        if (xh_write_dependencies(opts) != ARK_OK) return ARK_ERR_IO;
-        if (opts->deps_only) return ARK_OK;
+        /* Capture names while PP owns them; publish ordinary dependencies only
+         * after the enclosing compilation (including output write) succeeds. */
+        if (opts->deps_only) return xh_write_dependencies(opts);
+        if (xh_prepare_dependencies(opts) != ARK_OK) return ARK_ERR_IO;
 #else
         /* 依赖文件能收多少个头文件：宿主与预处理器同源——预处理器记录多少就
          * 取多少（表按实际条数从池里分配），板端仍用 ARKCC_MAX_INC_FILES 的
@@ -2481,14 +2483,17 @@ int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
 int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
                       IrProgram **out_ir, const ArkBackend **out_be) {
     XhFrontendStream stream = {0};
-    int rc;
+    int rc, own_dependencies = !xh_dependencies_active();
+    /* Direct frontend API compatibility: its success certifies only frontend
+     * work. Full compilation/stage callers retain their enclosing scope. */
+    if (own_dependencies) xh_dependencies_begin();
     rc = ark_frontend_unit_impl(opts, shared, out_ir, out_be, &stream);
     diag_clear_source_provider();
     xh_source_close(&stream.reader);
     fs_spool_destroy(&stream.spool);
     /* Also cover parse/sema errors, syntax-only and preprocessing exits. */
     sym_release();
-    return rc;
+    return own_dependencies ? xh_dependencies_finish(rc) : rc;
 }
 #endif
 
@@ -2746,7 +2751,20 @@ static int compile_assembly_input(const ArkOptions *opts) {
 #endif
 }
 
+#ifdef XHCC
+static int ark_compile_impl(const ArkOptions *opts);
 int ark_compile(const ArkOptions *opts) {
+    int rc;
+    /* Compiler globals and this publication scope are serial, non-reentrant. */
+    if (xh_dependencies_active()) return ARK_ERR_ARG;
+    xh_dependencies_begin();
+    rc = ark_compile_impl(opts);
+    return xh_dependencies_finish(rc);
+}
+static int ark_compile_impl(const ArkOptions *opts) {
+#else
+int ark_compile(const ArkOptions *opts) {
+#endif
     IrProgram *ir;
     const ArkBackend *be;
 
@@ -3752,7 +3770,15 @@ static void xh_stage_u32(unsigned char*p,unsigned v){p[0]=(unsigned char)v;p[1]=
 static unsigned xh_stage_rd(const unsigned char*p){return(unsigned)p[0]|((unsigned)p[1]<<8)|((unsigned)p[2]<<16)|((unsigned)p[3]<<24);}
 static unsigned xh_stage_abi(const ArkBackend*be){return(unsigned)be->abi|((unsigned)(g_config.enable_fpu_hw!=0)<<8);}
 static int xh_target_id(const ArkBackend *be){return ark_streq(be->name,"arm")?1:ark_streq(be->name,"riscv32")?2:ark_streq(be->name,"x86")?3:ark_streq(be->name,"x86_64")?4:ark_streq(be->name,"c")?5:0;}
+static int xh_frontend_to_ir_impl(const ArkOptions *opts,const char *ir_path);
 int xh_frontend_to_ir(const ArkOptions *opts,const char *ir_path){
+    int rc;
+    if(xh_dependencies_active())return ARK_ERR_ARG;
+    xh_dependencies_begin();
+    rc=xh_frontend_to_ir_impl(opts,ir_path);
+    return xh_dependencies_finish(rc);
+}
+static int xh_frontend_to_ir_impl(const ArkOptions *opts,const char *ir_path){
     IrProgram *ir=0;const ArkBackend *be=0;unsigned char *buf;int rc,n,cap=ARK_OBJ_BUF_SIZE;
     if(!opts||!ir_path)return ARK_ERR_ARG;mem_pool_reset();rc=ark_frontend_unit(opts,0,&ir,&be);if(rc!=ARK_OK||!ir)return rc;
     buf=mem_pool_alloc(cap);if(!buf)return ARK_ERR_IRGEN;

@@ -107,6 +107,8 @@ NuttX 锁定 WAMR 的普通 linear 路径会物理分配初始大小，并保留
 
 后续next诊断沿同一7MiB/3MiB候选主线推进，非源码分叉：资源门保原reason/path并追加首失败operation、saved_errno、64位bytes_read/expected_bytes与真实type/Windows错误，清理不覆盖首读错误；无每记录新分配、预算及SHA语义不变。可选XHCC_MAKE_PROGRESS=1默认关闭，提供tool/builtin/link begin/end和overall code/计数，dry-run仅planned，ignored失败不改变原overall语义，不新增时钟依赖。资源故障注入native/WASI各5项、原manifest各15项及效率各3项通过；新make进度7项通过，通用可覆盖profile原make40项通过。NuttX no-replace配置下旧make8项覆盖重建预期冲突另保，不当产品回归或放宽断言。新7MiB模块a2cbb056b8777fbb3641c8979233fec72215cb5681ca61c5276592283fa42bbb（1094522字节）通过完整4342资源门dry-run，overall code0/started0/planned142；本次只诊断变化未重跑全140或板测。父目录fd缓存仅审计，本轮不落地：NuttX openat/fstatat仍恢复全路径，收益/capability/符号链接语义未证，不把API存在当成提速依据。
 
+同一7MiB主线另修复依赖文件提前发布：正常TU在PP时以FsSpool串流准备并立即关闭，编译/对象失败销毁临时依赖，成功才发布正式依赖。单TU元数据约FsSpool+精确目标路径，最多64 pending仅多TU IPO按需堆分配，无静态64KiB数组/长文本缓存；临时磁盘和stdio成本另计，不声称RAM净减。deps-only保持PP时发布、stdout不可rollback。对象成功而依赖发布失败明确报告中间态并保对象，不删除旧输出、无pair atomic保证。公共frontend无外scope时自管阶段发布，有外scope时加入以保原API；IR序列化失败同样不发布正式依赖。7MiB模块0c3f220eb91d62d72103d8db2d4cd2f885a4514efb1b6fe7dd590b2896659436（1095350字节）真实WASI失败修复/仅重试TU、旧对象与依赖保护、deps-only、对象写拒绝和发布碰撞测试通过，原3项依赖回归通过；native未构，不冒称通过，未重跑完整140。板包尚无.P include、持久receipt及安全跨代恢复，本次不能称完整断点续编已实现。
+
 函数级编译、持久 IR 外存和分阶段 arena 分区是后续方案；必须先证明跨函数符号、类型、优化及诊断引用的生命周期，不能直接按函数清空共享池。以上计量仅是 arena，规则解析堆、文件缓冲、临时登记节点和运行时开销另计。
 
 比较资源外置前后时，应保持相同编译器、优化参数、构建 profile 和输入功能，分别保存 JSON，再比较主模块 `file_bytes`、声明线性内存、静态数据结束地址以及各包资源大小。单纯主模块变小不能证明总 RAM 下降。
