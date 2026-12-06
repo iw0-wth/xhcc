@@ -2,6 +2,8 @@
 
 The modern compiler driver can compile a bounded C integer subset using an external engine program selected by package metadata. A previously unknown package target follows the program route without entering the built-in backend registry. An unknown raw `-target` without a program package remains an error.
 
+The source-level C adapter consumes the production frontend AST after semantic checking. AST nodes are not a serialized or stable binary ABI: rebuild embedded frontend consumers against the matching headers. Function and variable semantic flags must be assigned canonical Boolean values `0` or `1`; compact storage no longer preserves arbitrary noncanonical integer assignments such as `2` or `16`. Numeric attributes (including service numbers, alignment, register numbers and negative sentinels) remain full-width. This layout change does not alter the neutral IR or external engine wire formats.
+
 ## Applications and modes
 
 | Application | External program C compilation | External program linking |

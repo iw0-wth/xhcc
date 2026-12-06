@@ -46,53 +46,53 @@ struct AstNode {
             AstNode **params;
             int      param_count;
             AstNode *body;
-            int      is_external;
-            int      is_static;
-            int      is_variadic;
+            /* Semantic 0/1 flags share one allocation unit. Keep numeric
+             * attributes below as full ints, including negative sentinels. */
+            unsigned int is_external : 1;
+            unsigned int is_static : 1;
+            unsigned int is_variadic : 1;
+            unsigned int is_irq : 1;      /* __irq function */
+            unsigned int is_weak : 1;     /* __weak function */
+            unsigned int is_naked : 1;    /* __naked function */
+            unsigned int is_used : 1;     /* __attribute__((used)) */
+            unsigned int is_unused : 1;   /* __attribute__((unused)) */
+            unsigned int is_asm_func : 1; /* __asm function body */
+            unsigned int forceinline : 1; /* __forceinline */
+            unsigned int is_inline : 1;   /* plain inline/__inline; suppress unused-static */
+            unsigned int is_softfp : 1;   /* __softfp */
+            unsigned int is_constructor : 1; /* __attribute__((constructor)) */
+            unsigned int is_destructor : 1;  /* __attribute__((destructor)) */
+            unsigned int is_deprecated : 1;  /* __attribute__((deprecated)) */
+            unsigned int is_value_in_regs : 1; /* __value_in_regs */
+            unsigned int is_pure : 1;          /* __pure / __attribute__((pure)) */
+            unsigned int is_unused_result : 1; /* warn_unused_result / __must_check */
+            unsigned int is_const_attr : 1;    /* __attribute__((const)) */
+            unsigned int is_interwork : 1;     /* __interwork */
             int      svc_num;     /* __svc(n) number; 0 = plain SVC call */
-            int      is_irq;      /* __irq function */
-            int      is_weak;     /* __weak function */
-            int      is_naked;    /* __naked function */
             int      pack_align;  /* #pragma pack alignment; 0 = default */
-            int      is_used;     /* __attribute__((used)) */
-            int      is_unused;   /* __attribute__((unused)) */
-            int      is_asm_func; /* __asm function body */
-            int      forceinline; /* __forceinline */
-            int      is_inline;   /* 0.8.6: plain inline/__inline keyword seen; suppress unused-static */
-            int      is_softfp;   /* __softfp */
-            int      is_constructor; /* __attribute__((constructor)) */
-            int      is_destructor;  /* __attribute__((destructor)) */
-            int      is_deprecated;  /* __attribute__((deprecated)) */
+            int      smc_num;     /* __smc(n) number; -1 = not an SMC */
+            int      global_reg;  /* __global_reg(n) number; -1 = not set */
             char    *alias_target;/* __attribute__((alias("xxx"))) */
             char    *asm_body;    /* __asm function body text */
-            /* 0.6.x: ARM Compiler 5 attributes carried over for compatibility */
-            int      is_value_in_regs; /* __value_in_regs */
-            int      is_pure;          /* __pure / __attribute__((pure)) */
-            int      is_unused_result; /* 0.8.6: warn_unused_result / __must_check; read by --warn-unused-result */
-            int      is_const_attr;    /* __attribute__((const)) */
-            int      is_interwork;     /* __interwork (ARM/Thumb interworking) */
-            int      smc_num;          /* __smc(n) number; -1 = not an SMC */
-            int      global_reg;       /* __global_reg(n) number; -1 = not set */
         } func;
         struct {
             char    *name;
             Type    *var_type;
             AstNode *init;
-            int      is_global;
-            int      is_static;
-            int      is_extern;
-            int      is_const;   /* const: placed in .rodata */
-            char    *section;    /* section from __attribute__((section("..."))); 0 = default */
+            unsigned int is_global : 1;
+            unsigned int is_static : 1;
+            unsigned int is_extern : 1;
+            unsigned int is_const : 1;   /* const: placed in .rodata */
+            unsigned int has_at : 1;     /* at_addr is valid */
+            unsigned int is_used : 1;    /* __attribute__((used)) */
+            unsigned int is_unused : 1;  /* __attribute__((unused)) */
+            unsigned int is_vla : 1;     /* var_type is a pointer; vla_size_expr is the count */
+            unsigned int is_tls : 1;     /* __thread storage class */
             unsigned at_addr;    /* __at(addr) / #pragma location=addr; 0 = no fixed address */
-            int      has_at;     /* at_addr is valid */
             int      align_bytes;/* __align(n) / __attribute__((aligned(n))); 0 = default */
-            int      is_used;    /* __attribute__((used)) */
-            int      is_unused;  /* __attribute__((unused)) */
-            int      is_vla;     /* B3: VLA flag; var_type is a pointer, vla_size_expr gives the count */
-            AstNode *vla_size_expr; /* B3: element count expression of a VLA */
-            /* 0.6.x: TLS and register-variable attributes */
-            int      is_tls;     /* __thread storage class */
             int      global_reg; /* __global_reg(n) number; -1 = not set */
+            char    *section;    /* section from __attribute__((section("..."))); 0 = default */
+            AstNode *vla_size_expr; /* B3: element count expression of a VLA */
         } var;
         struct { AstNode *array; AstNode *index; } array_access;
         struct { char *name; AstNode **args; int arg_count; int arg_capacity; AstNode *callee; } call;

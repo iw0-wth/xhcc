@@ -97,6 +97,10 @@ NuttX 锁定 WAMR 的普通 linear 路径会物理分配初始大小，并保留
 
 577279c资源门版本的真实重TU测量：compile.c最终arena3987888字节、parse.c2198960；compile.c在assemble checkpoint3763144之后对象阶段又增224744。普通ARM ELF对象写出改为保完整布局的FsSpool顺序序列化，去掉完整out镜像及rp数组，保data/符号/重定位表、legacy私有对象与IPO路径。native/WASI旧新整文件bytes、Thumb1/2、custom节、stdout及失败保护3项专项通过，既有ARM相关8项通过。独立模块acfc4bd331a5aa80f08c5dbe2fd529be6491769fecead1e755b7f5b04e59df3e（1090884字节）实编两TU后，compile峰3848672（少139216）、parse2167136（少31824），对象SHA均同参考；减量精确为对象字节数+56。未完整重测140图；4MiB静态pool未缩，不能称物理RAM净减，3584KiB仍缺178656字节，3072KiB仍缺702944。spool另需临时存储及约1KiB结构/小scratch与stdio/registry成本；stdout尊重XHCC_TMPDIR并新增可写临时存储前提。该候选未部署卡，当前板端资源门对照包保持不变。
 
+私有调用点账本进一步定位compile.c：parse的12741个AstNode每个160字节，累计2038560；sema另197个节点。IR仍借Type/name/init字符串且Type.vla_bound可间接借AST，不能直接整池rewind。将已审计严格0/1的20函数、9变量语义flag集中为位域，保留所有字段名、数值属性/指针/sizeof_is_vla=2；WASI节点160→80、native208→128。公开源码AST适配方须规范flag为0/1并同头重编，任意旧非规范整数不保证保持，neutral IR/wire不变。布局/极值/复制真实native/WASI测试及通用driver23+VLA6+位域6回归通过。实编compile峰3848672→2812752、parse2167136→1505136，对象字节同参考。
+
+据此独立构建arena3MiB/linear7MiB（初始最大112页）完整alltarget NuttX候选，SHA55340c9087c483ee22e70764092aaab0a2e50b2605009110be963ecff15d2f83，1091485字节，静态结束4857516；未改默认大档或板卡。fresh完整140对象全部有效且SHA同参考，140个最终arena报告最高2812752/3145728余332976；但首次148输入内部ELF链接allocation failed，无ELF/BIN、未执行第二链接及noop，固定4605项输入不变。先前观测flag顺序setup错误0对象另保，未作预算失败。该结果证明编译阶段3MiB池可支撑此140图，不能宣完整7MiB任务成功，也不能将arena和linear各降1MiB重复相加为省2MiB。候选未部署、未启动固件probe，下一步定位链接分配；原卡资源门v2版本不变。
+
 函数级编译、持久 IR 外存和分阶段 arena 分区是后续方案；必须先证明跨函数符号、类型、优化及诊断引用的生命周期，不能直接按函数清空共享池。以上计量仅是 arena，规则解析堆、文件缓冲、临时登记节点和运行时开销另计。
 
 比较资源外置前后时，应保持相同编译器、优化参数、构建 profile 和输入功能，分别保存 JSON，再比较主模块 `file_bytes`、声明线性内存、静态数据结束地址以及各包资源大小。单纯主模块变小不能证明总 RAM 下降。
