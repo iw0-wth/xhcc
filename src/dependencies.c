@@ -17,6 +17,46 @@ typedef struct DependencyPending {
 } DependencyPending;
 static DependencyPending *pending, **pending_tail;
 static int scope_active, pending_count;
+static int snapshot_active, snapshot_ready;
+static char **snapshot_headers;
+static size_t snapshot_count;
+void xh_dependency_snapshot_clear(void) {
+  size_t i;
+  for(i=0;i<snapshot_count;++i)free(snapshot_headers[i]);
+  free(snapshot_headers);snapshot_headers=NULL;snapshot_count=0;
+  snapshot_active=snapshot_ready=0;
+}
+void xh_dependency_snapshot_begin(void) {
+  xh_dependency_snapshot_clear();snapshot_active=1;
+}
+int xh_dependency_snapshot_get(const char *const **headers, size_t *count) {
+  if(!snapshot_ready)return 1;
+  *headers=(const char *const *)snapshot_headers;*count=snapshot_count;return 0;
+}
+static int capture_snapshot(const ArkOptions *o) {
+  const char **names;int n,i;size_t bytes=0;
+  if(!snapshot_active)return 0;
+  if(snapshot_ready)return 1; /* receipt mode supports exactly one TU */
+  names=(const char **)malloc(sizeof(*names)*ARKCC_MAX_INC_FILES);
+  if(!names)return 1;
+  n=preproc_get_included_files(names,ARKCC_MAX_INC_FILES);
+  if(n<0||n>=2048){free(names);return 1;}
+  snapshot_headers=(char **)calloc(n?n:1,sizeof(*snapshot_headers));
+  if(!snapshot_headers){free(names);return 1;}
+  for(i=0;i<n;++i) {
+    size_t j,len;
+    if(!strcmp(names[i],o->input_path))continue;
+    for(j=0;j<snapshot_count;++j)if(!strcmp(snapshot_headers[j],names[i]))break;
+    if(j<snapshot_count)continue;
+    len=strlen(names[i]);
+    if(len>511||len+1>128u*1024u-bytes){free(names);return 1;}
+    bytes+=len+1;
+    snapshot_headers[snapshot_count]=(char *)malloc(len+1);
+    if(!snapshot_headers[snapshot_count]){free(names);return 1;}
+    memcpy(snapshot_headers[snapshot_count++],names[i],len+1);
+  }
+  free(names);snapshot_ready=1;return 0;
+}
 
 typedef struct { FsSpool *spool; FILE *file; } DependencySink;
 static int put(DependencySink *sink, const char *s, size_t n) {
@@ -101,7 +141,7 @@ int xh_dependencies_finish(int result) {
 }
 int xh_prepare_dependencies(const ArkOptions *o) {
   char path[512];const char *dest;DependencyPending *entry;DependencySink sink;
-  if(destination(o,path,&dest))return 1;
+  if(destination(o,path,&dest)||capture_snapshot(o))return 1;
   /* stdout retains its synchronous PP-time behavior; it cannot roll back. */
   if(!strcmp(dest,"-")) {
     int rc;

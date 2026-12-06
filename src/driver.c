@@ -14,6 +14,10 @@
 #include "xh_package_options.h"
 #include "xh_elf_link.h"
 #include "xh_rule_cache.h"
+#ifndef XH_ADAPTER
+#include "xh_build_receipt.h"
+#include "xh_dependencies.h"
+#endif
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,6 +46,48 @@ static struct {
 static int fail(const char *message, const char *arg) {
   diag_report_msg(DIAG_SEV_ERROR, 0, message, arg, 0, 0);
   return 1;
+}
+
+/* Receipt paths use the portable POSIX namespace visible to this process. */
+static int receipt_path(const char *s) {
+  const unsigned char *p=(const unsigned char *)s;
+  if(!s||!*s||!strcmp(s,"-")||strlen(s)>511)return 0;
+  for(;*p;++p)if(*p<32||*p==127||*p=='\\'||*p==':')return 0;
+  return 1;
+}
+/* Remove host-owned options before package aliases. Values of existing options
+ * stay opaque, so e.g. -D --build-receipt is never interpreted as this option. */
+static int receipt_arguments(const char **path, const char **contract) {
+  int i,out=0,literal=0;
+  for(i=0;i<driver.argc;++i) {
+    const char *a=driver.args[i], *v=NULL; int kind=0;
+    if(!strcmp(a,"--"))literal=1;
+    if(!literal) {
+      if(!strcmp(a,"--build-receipt"))kind=1;
+      else if(!strncmp(a,"--build-receipt=",16)){kind=1;v=a+16;}
+      else if(!strcmp(a,"--receipt-contract"))kind=2;
+      else if(!strncmp(a,"--receipt-contract=",19)){kind=2;v=a+19;}
+    }
+    if(kind) {
+      const char **slot=kind==1?path:contract;
+      if(*slot)return fail("duplicate receipt option: %s",a);
+      if(!v){if(i+1>=driver.argc)return fail("missing receipt option value: %s",a);v=driver.args[++i];}
+      if(!*v)return fail("empty receipt option value: %s",a);
+      *slot=v;continue;
+    }
+    driver.args[out++]=driver.args[i];
+    if(!literal&&xh_package_options_takes_value(a)&&i+1<driver.argc)
+      driver.args[out++]=driver.args[++i];
+  }
+  driver.argc=out;
+  if(!!*path!=!!*contract)return fail("--build-receipt and --receipt-contract must be supplied together",0);
+  if(*contract) {
+    const char *p=*contract;size_t n=strlen(p);
+    if(n!=64)return fail("receipt contract requires 64 lowercase hexadecimal digits",0);
+    while(*p){if(!((*p>='0'&&*p<='9')||(*p>='a'&&*p<='f')))return fail("receipt contract requires 64 lowercase hexadecimal digits",0);++p;}
+    if(!receipt_path(*path))return fail("unsupported receipt POSIX path: %s",*path);
+  }
+  return 0;
 }
 
 static int address_value(const char *s, unsigned *out) {
@@ -438,6 +484,12 @@ static void usage(void) {
        "SoftVFP)\n"
        "  -M|-MM|-MD|-MMD -MP -MF FILE -MT TARGET|-MQ QUOTED_TARGET\n"
        "  --private-object  --obj-ir (requires -c --private-object) --memory-report\n"
+       "  --build-receipt FILE --receipt-contract HEX (both required):\n"
+       "    one modern -c object with -MD/-MMD and explicit -MF FILE only;\n"
+       "    POSIX paths, exclusive receipt publication after object+dependencies.\n"
+       "    HEX: 64 lowercase digits from the trusted current build plan binding\n"
+       "    exact module/toolchain, ABI, packages and effective flags; caller\n"
+       "    owns compatibility. This option alone does not implement resume.\n"
        "  --package-root DIR (default XHCC_PACKAGE_ROOT or packages)\n"
        "  XHCC_PROTOCOL_MAJOR must be 1 when set; --list-tools -v\n"
        "  @FILE: quoted arguments, cwd-relative nested paths; no expansion\n"
@@ -482,6 +534,7 @@ int xh_driver_main(int argc, char **argv) {
       !strcmp(XH_MODULE_TARGET, "c") ? "xh-c-gcc" : "arm-none-eabi-gcc";
   int i, literal = 0, list_tools = 0, memory_report = 0, result = 0;
   const char *explicit_cpu = 0, *arch = 0, *abi = 0, *fpu = 0;
+  const char *receipt = NULL, *receipt_contract = NULL;
   char package_dialect[16] = "gcc";
   const char *protocol_major = getenv("XHCC_PROTOCOL_MAJOR");
   const char *environment_root = getenv("XHCC_PACKAGE_ROOT");
@@ -512,6 +565,14 @@ int xh_driver_main(int argc, char **argv) {
       result = 1;
       goto done;
     }
+  xh_package_options_load(0);
+  if(receipt_arguments(&receipt,&receipt_contract)){result=1;goto done;}
+#ifdef XH_ADAPTER
+  if(receipt){result=fail("build receipts require a compiler application, not a request adapter",0);goto done;}
+#endif
+  if(receipt&&driver.argc&&!strcmp(driver.args[0],"--ark-compat")) {
+    result=fail("build receipts require modern single-source -c, not --ark-compat",0);goto done;
+  }
   /* Expand response files before dispatch so both interfaces keep @ support. */
   if (driver.argc && !strcmp(driver.args[0], "--ark-compat")) {
 #ifdef XH_ADAPTER
@@ -608,6 +669,12 @@ int xh_driver_main(int argc, char **argv) {
         (strlen(a) < 3 || (strcmp(a + strlen(a) - 2, ".c") && strcmp(a + strlen(a) - 2, ".o")))) {
       tool = a;
       continue;
+    }
+    if(receipt&&!literal&&(!strcmp(a,"--help")||!strcmp(a,"-h")||
+       !strcmp(a,"--version")||!strcmp(a,"-dumpversion")||
+       !strcmp(a,"--list-tools")||!strcmp(a,"-dumpmachine")||
+       !strcmp(a,"-print-search-dirs"))) {
+      result=fail("build receipts cannot combine with informational queries",0);goto done;
     }
     if (!literal && (!strcmp(a, "--help") || !strcmp(a, "-h"))) {
       usage();
@@ -940,6 +1007,11 @@ int xh_driver_main(int argc, char **argv) {
     result = fail("--obj-ir requires -c --private-object without -E/-S/-M/-MM/-fsyntax-only", 0);
     goto done;
   }
+  if(receipt&&(driver.source_count!=1||driver.object_count||!seen_c||seen_e||seen_s||
+     o->deps_only||o->syntax_only||o->private_object||o->obj_ir||o->ipo_mode||o->lto_link||
+     !o->gen_depend||!o->depend_file||!strcmp(o->depend_file,"-")||query||list_tools)) {
+    result=fail("build receipts require one modern C -c object, -MD/-MMD and explicit -MF FILE",0);goto done;
+  }
   if (query) {
     if (xh_package_apply(root, tool, o)) { result = 1; goto done; }
     if (o->record_sysv_abi && strcmp(o->target, "x86_64")) {
@@ -1154,6 +1226,14 @@ int xh_driver_main(int argc, char **argv) {
           break;
         }
       }
+      if(receipt) {
+        if(!receipt_path(o->input_path)||!receipt_path(o->output_path)||!receipt_path(o->depend_file)) {
+          result=fail("build receipt inputs and outputs require nonempty POSIX file paths (511 bytes maximum)",0);break;
+        }
+        if(same_path(receipt,o->input_path)||same_path(receipt,o->output_path)||same_path(receipt,o->depend_file)) {
+          result=fail("receipt path aliases compilation input/output: %s",receipt);break;
+        }
+      }
       diag_init(o->input_path, 0);
 #ifdef XH_ADAPTER
       {
@@ -1205,7 +1285,22 @@ request_done:
       }
 #else
       mem_pool_reset();
+      if(receipt)xh_dependency_snapshot_begin();
       rc = ark_compile(o);
+      if(receipt&&!rc&&!diag_errors()) {
+        XhBuildReceiptFields fields;
+        char error[256];
+        memset(&fields,0,sizeof(fields));
+        fields.toolchain_contract=receipt_contract;
+        fields.object_path=o->output_path;fields.dependency_path=o->depend_file;
+        fields.source_path=o->input_path;
+        if(xh_dependency_snapshot_get(&fields.headers,&fields.header_count)) {
+          fprintf(stderr,"xhcc: receipt input snapshot unavailable; incomplete build; object/dependency may exist; retry in a new generation\n");rc=ARK_ERR_IO;
+        } else if(xh_build_receipt_write(receipt,&fields,error,sizeof(error))) {
+          fprintf(stderr,"xhcc: receipt publication failed: %s: %s; incomplete build; object/dependency may exist; preserve old files and retry in a new generation\n",receipt,error);rc=ARK_ERR_IO;
+        }
+      }
+      if(receipt)xh_dependency_snapshot_clear();
       if (memory_report)
         fprintf(stderr, "[xhcc] %s: arena peak %d/%d B\n", o->input_path,
                 mem_pool_high(), mem_pool_capacity());
