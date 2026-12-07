@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HARNESS = r'''
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,6 +28,7 @@ HARNESS = r'''
 #include <sys/stat.h>
 #include <dirent.h>
 #endif
+void ark_log(const char *fmt, ...) { (void)fmt; }
 static const char *fault;
 static FILE *resource;
 static size_t read_count, allocations, live;
@@ -147,7 +149,8 @@ class ResourceFailureDetail(unittest.TestCase):
         harness.write_text(HARNESS)
         subprocess.run([*cc, '-std=c99', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT / 'include'),
                         '-DRESOURCE_SOURCE="' + (ROOT / 'src/make/resource_manifest.c').as_posix() + '"',
-                        str(harness), str(ROOT / 'src/make/sha256.c'), '-o', str(cls.exe)], check=True)
+                        str(harness), str(ROOT / 'src/make/sha256.c'),
+                        str(ROOT / 'src/platform/wasi/flash_fs_host.c'), '-o', str(cls.exe)], check=True)
         (cls.work / 'file').write_bytes(b'secret!')
         (cls.work / 'directory').mkdir()
         (cls.work / 'directory/member').write_bytes(b'x')

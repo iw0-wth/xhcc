@@ -17,6 +17,7 @@ HARNESS = r'''
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+void ark_log(const char *fmt, ...) { (void)fmt; }
 static long attempt, failed = -1, live;
 void *rm_test_malloc(size_t n) {
     void *p;
@@ -75,7 +76,8 @@ class ResourceManifest(unittest.TestCase):
         obj = cls.build / 'resource.o'
         common = [*cc, '-std=c99', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT / 'include')]
         subprocess.run([*common, '-Dmalloc=rm_test_malloc', '-Dfree=rm_test_free', '-c', str(ROOT / 'src/make/resource_manifest.c'), '-o', str(obj)], check=True)
-        subprocess.run([*common, str(harness), str(obj), str(ROOT / 'src/make/sha256.c'), '-o', str(cls.exe)], check=True)
+        subprocess.run([*common, str(harness), str(obj), str(ROOT / 'src/make/sha256.c'),
+                        str(ROOT / 'src/platform/wasi/flash_fs_host.c'), '-o', str(cls.exe)], check=True)
 
     @classmethod
     def tearDownClass(cls):

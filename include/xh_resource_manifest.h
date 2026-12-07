@@ -30,12 +30,51 @@ typedef struct XhResourceSet XhResourceSet;
  * POSIX mode or Windows attributes; Windows API codes use saved_winerror, not
  * a fabricated errno. Allocation failures distinguish budget from allocator;
  * allocator_ENOMEM_fallback means malloc failed without setting errno.
- * Fixed I/O buffers and one shared failure context add <8 KiB stack.
+ * Default fixed I/O buffers and one shared failure context add <8 KiB stack.
+ * Explicit checkpoint preflight adds bounded line/path/realpath scratch (up to
+ * about 9 KiB additional stack on POSIX); checkpoint tables live on the budgeted heap.
  * Only output names survive success.
  * Returns 0 on success, -1 on failure; *out is NULL on failure. error may be
- * NULL if cap=0. All files remain untouched. Call after make's chdir(-C).
+ * NULL if cap=0. Resource files remain untouched. Call after make's chdir(-C).
  * Trusts manifest author; this detects stale resources, not authenticity.
  * Profile/config files use input records; argv/profile binding belongs to caller.
+ *
+ * Explicit frozen-package checkpoint policy (default has no checkpoint I/O):
+ * XHCC_RESOURCE_CHECKPOINT=author-owned-new-prefix records successful items in
+ * immutable prefix.000001 etc., 64 per chunk (at most 128 chunks). Only this
+ * private state namespace is written, via exclusive FsSpool create/finish and
+ * publish, with destination absence checks even under atomic-replace policy.
+ * XHCC_RESOURCE_RESUME_FROM=old-prefix reads a trusted prefix, but skips file
+ * content ONLY with XHCC_RESOURCE_FROZEN_ACK=1. Missing ACK keeps full SHA reads.
+ * Both modes require XHCC_RESOURCE_CONTRACT=64 lowercase hex supplied by caller,
+ * binding exact module/configuration, cwd/mapping and frozen-package identity.
+ * ACK accepts that same size/mtime content changes CAN GO UNDETECTED. This is
+ * an author promise of immutable bytes and exclusive namespace ownership, not
+ * content authentication or the default strict guarantee. Directory contents,
+ * syntax, duplicate and resource limits are always revalidated.
+ * Input/output prefixes must differ; no implicit prefix discovery or appending
+ * to old chains. Valid reused items can be carried forward into the new prefix.
+ * Prefixes use canonical relative or absolute POSIX spelling, without ./ or ../
+ * components, in a pre-existing dedicated state directory. Windows uses relative
+ * POSIX spelling. Canonical resolution must work; state directories must be
+ * disjoint from protected directory subtrees and cannot contain resource paths
+ * or the manifest. Symlink parents are resolved; namespace races remain outside
+ * this API. Preflight reads the manifest again and resolves every resource path;
+ * output mode checks all 128 prospective chunk destinations before any writes.
+ * These costs enter overall time, not existing file/dir timing subfields.
+ * A chunk binds schema, raw manifest SHA, caller contract, previous chunk SHA,
+ * count, ordinal and length; its whole digest/trailer must verify before use.
+ * First missing/corrupt/incompatible chunk stops reuse; normal SHA validation
+ * resumes and old files are preserved. Read-state errors safely discard reuse;
+ * output-state errors fail the resource gate. Resource failures retain priority.
+ * Only successfully read/closed/matching items are committed; reusable files
+ * additionally need stable before/after regular-file size and nonzero mtime,
+ * precise time metadata, and byte count equal to size. No metadata means SHA.
+ * Failed current items are never committed. On ordinary failure a partial
+ * successful batch is saved; abrupt traps may lose at most 63 recent items.
+ * No fsync/power-loss durability is promised. Lost state causes revalidation.
+ * Checkpoint context, record batch and FsSpool live heap count toward 1 MiB;
+ * libc stdio and the platform spool cleanup registry remain external costs.
  */
 int xh_resources_load(const char *manifest, XhResourceSet **out,
                       char *error, size_t cap);

@@ -15,10 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 HARNESS = r'''
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 #endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+void ark_log(const char *fmt, ...) { (void)fmt; }
 static size_t comparisons, live, peak, calls;
 static long fail_at = -1;
 static int counted_strcmp(const char *a, const char *b) {
@@ -84,7 +86,8 @@ class ResourceGateEfficiency(unittest.TestCase):
         harness.write_text(HARNESS)
         subprocess.run([*cls.cc, '-std=c99', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT / 'include'),
                         '-DRESOURCE_SOURCE="' + source.as_posix() + '"', str(harness),
-                        str(ROOT / 'src/make/sha256.c'), '-o', str(exe)], check=True)
+                        str(ROOT / 'src/make/sha256.c'), str(ROOT / 'src/platform/wasi/flash_fs_host.c'),
+                        '-o', str(exe)], check=True)
 
     @classmethod
     def tearDownClass(cls):
