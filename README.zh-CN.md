@@ -6,7 +6,7 @@
 
 > 可在 MCU 上运行的跨 OS 模块化编译器集合：多后端交叉编译生成可烧录固件，兼容 make/gcc 语法并接入 make/CC，开发态可由 RTOS harness 调用，通过复制目录添加后端。
 
-曦和编译器（`xhcc`）当前以 WASI Preview1 command 运行，具备外部目标包、有界 make/GCC 兼容接口和共享 ARM/RV32 标准 ELF 链接器，已验证桌面执行与模拟 SD 部署。MCU 部署和 RTOS harness 集成仍是目标，NuttX/WAMR 完整内存占用尚未实测。复制包目录可扩展已有引擎，任意新 ISA 仍可能需要开发引擎。
+曦和编译器（`xhcc`）当前以 WASI Preview1 command 运行，具备外部目标包、有界 make/GCC 兼容接口和共享 ARM/RV32 标准 ELF 链接器，已验证桌面执行、SD 部署及 BK7258（NuttX 13.1.1 / WAMR）上的 demo 资源校验、编译与链接全流程。MPY 已有分段实板验证，完整工程的连续实板验收仍在推进；NuttX/WAMR 总任务内存仍需独立测量。复制包目录可扩展已有引擎，任意新 ISA 仍可能需要开发引擎。
 
 ## 四个应用
 
@@ -91,9 +91,9 @@ wasmtime run --dir=. build/wasm/xhlinker.wasm --entry add --text-address 0x08004
 
 `xhcc`、`xhccm`、`xhlinker` 共用有界链接核心，接受已支持的小端 ARM Thumb 和 RV32 ELF32 可重定位对象，输出可执行 ELF 或 flat binary。RV32 在编译驱动选择 `riscv32-unknown-elf-gcc`，独立 `xhlinker` 使用 `--target=riscv32`；当前合同为 ELF flags 为零、无 RVC 的 RV32IM/ILP32 soft-float。RELA 处理包含 PC 相对 anchor 配对及经验证的 RELAX 标记，不执行 relaxation。`-T script.ld` 接受受检 MEMORY/SECTIONS 子集，覆盖 Flash/RAM 布局、data VMA/LMA、BSS/COMMON 及部分启动符号赋值。flat 输出按加载地址排列，不填充 Flash 到 SRAM 的巨大地址空洞。GNU ld 对照覆盖两种布局和真实执行、local/weak/strong/COMMON 符号、重定位及镜像字节。
 
-自动 `.c` 编译后链接、混合 `.c` 与 `.o`、归档/`-l`、i386/AMD64 等其他目标标准链接和完整 GNU 链接脚本仍不支持。启动代码、向量表、data 搬运/BSS 清零及运行库由工程提供，生成 binary 不代表可在任意开发板启动。`--ark-compat` 下的历史私有 ARKOBJ 链接、IR/LTO 和部分镜像输出仍为独立接口，不表示标准 ELF 或 GCC LTO 兼容。RV32 对象保留 RX text、可写 data、NOBITS BSS 及对应节的 RELA，xhcc/Clang 混合对象已在两种布局执行。详见 [链接器合同](docs/elf-linker-first-stage.md)、[RV32 重定位](docs/rv-elf-relocations.md)、[RV32 对象节](docs/rv-elf-sections.md) 与 [进度和规划](docs/progress-and-roadmap.md)。
+自动 `.c` 编译后链接、混合 `.c` 与 `.o`、归档/`-l`、x86/x86-64 等其他目标标准链接和完整 GNU 链接脚本仍不支持。启动代码、向量表、data 搬运/BSS 清零及运行库由工程提供，生成 binary 不代表可在任意开发板启动。`--ark-compat` 下的历史私有 ARKOBJ 链接、IR/LTO 和部分镜像输出仍为独立接口，不表示标准 ELF 或 GCC LTO 兼容。RV32 对象保留 RX text、可写 data、NOBITS BSS 及对应节的 RELA，xhcc/Clang 混合对象已在两种布局执行。详见 [链接器合同](docs/elf-linker-first-stage.md)、[RV32 重定位](docs/rv-elf-relocations.md)、[RV32 对象节](docs/rv-elf-sections.md) 与 [进度和规划](docs/progress-and-roadmap.md)。
 
-文件输出先写同目录临时文件，成功后在支持的文件系统上替换目标；不承诺 fsync/崩溃持久性，stdout 不具原子性。
+文件输出使用临时存储和选定的发布策略。一般宿主构建支持成功后替换目标；冻结的 NuttX 13.1.1 档强制 no-replace，需要使用未占用的新输出代次。不承诺 fsync/崩溃持久性，stdout 不具原子性。
 
 ## SD 部署与 make
 
@@ -116,7 +116,7 @@ wasmtime run --dir=.::/ --env XHCC_PACKAGE_ROOT=/packages xhlinker.wasm -T examp
 
 make 子集支持 24 个文本/控制/诊断函数、变量与替换引用、`override`/`undefine`、include、有界条件、显式/模式/后缀规则、order-only 依赖、依赖文件及增量/强制构建。自动变量含 `$?`、`$|`、`$+`；`$+` 按 GNU 声明顺序保留普通依赖重复项，带配方声明优先。目标与模式变量向前置依赖继承，退出作用域恢复；模式由宽到窄应用，随后应用显式目标变量。多个显式目标可共享配方，但各自独立检查 mtime，使用各自 `$@` 和变量。
 
-`-j1` 为串行，其他并行数拒绝。grouped `&:`、多目标变量声明、多个模式目标共享配方、环境导入/export、递归 make 和 shell 脚本不支持。支持的编译/链接配方在进程内运行，字面文件命令有界。`.DELETE_ON_ERROR:` 显式启用后，在未忽略的失败时删除新建/mtime 改变的普通目标；未改文件、目录及 `.PRECIOUS` 匹配保留。变化检测为 mtime 快照，不是内容哈希。准确范围见 [make 子集](docs/make-subset.md)。SD 测试属于桌面部署模拟，不是真机验证。
+`-j1` 为串行，其他并行数拒绝。grouped `&:`、多目标变量声明、多个模式目标共享配方、环境导入/export、递归 make 和 shell 脚本不支持。支持的编译/链接配方在进程内运行，字面文件命令有界。`.DELETE_ON_ERROR:` 显式启用后，在未忽略的失败时删除新建/mtime 改变的普通目标；未改文件、目录及 `.PRECIOUS` 匹配保留。变化检测为 mtime 快照，不是内容哈希。准确范围见 [make 子集](docs/make-subset.md)。仓库 SD 自动化测试属于桌面部署模拟；实板验证进展另见下节。
 
 ## 目标与语言范围
 
@@ -124,11 +124,11 @@ make 子集支持 24 个文本/控制/诊断函数、变量与替换引用、`ov
 
 | 目标 | 当前范围 | 主要边界 |
 | --- | --- | --- |
-| ARM | Cortex-M3/M4/M7/M33 Thumb-2；M0/M0+/M1 首阶段 Thumb-1 局部标量子集 | 无 hard-float 参数 ABI；Thumb-1 限制见下；M23 不支持 |
-| RV32 | RV32IM、ILP32、软件浮点辅助调用 | 无 RV64 或硬浮点 ABI |
-| i386 | ILP32、标量 SysV 子集和 xhcc 聚合 wire | 不保证完整 GNU 聚合 ABI |
-| AMD64 | LP64、标量 SysV/SSE、已测变参及可选有限聚合 | 非完整原生 SysV 聚合互操作 |
-| C | IR 生成 C 文本 | 不是 wasm32 输出后端 |
+| ARM（32 位） | Cortex-M3/M4/M7/M33 Thumb-2；M0/M0+/M1 首阶段 Thumb-1 局部标量子集 | 无 hard-float 参数 ABI；Thumb-1 限制见下；M23 不支持 |
+| RISC-V（32 位） | RV32IM、ILP32、软件浮点辅助调用 | 无 RV64 或硬浮点 ABI |
+| x86（32 位） | ILP32、标量 SysV 子集和 xhcc 聚合 wire | 不保证完整 GNU 聚合 ABI |
+| x86-64（64 位） | LP64、标量 SysV/SSE、已测变参及可选有限聚合 | 非完整原生 SysV 聚合互操作 |
+| C 源码输出 | IR 生成 C 文本 | 不是 wasm32 输出后端 |
 
 首阶段 Thumb-1 路径使用低寄存器、按字节构造常量、局部标量运算、短控制流与直接调用。生产 `-S` 已有 GNU Cortex-M0 汇编器及 CPU 执行检查，`-c` 输出带 ARMv6-M 属性的 Thumb-1 对象。有符号/无符号整数除法与取模通过 AEABI helper 调用实现，已有 GNU Cortex-M0 汇编、外部 ARMv6-M libgcc 及 CPU 执行测试。helper 运行库须显式提供，内置归档提取尚不支持。原始 SDIV/UDIV 指令在 M0 上仍非法；全局变量、字符串、浮点及超出子集的长分支明确失败。这不代表完整 Thumb-1，也不代表所有 ARM 架构已具备固件全流程。Thumb-2 保留 base AAPCS 与受检 soft/softfp 支持。
 
@@ -136,7 +136,7 @@ make 子集支持 24 个文本/控制/诊断函数、变量与替换引用、`ov
 
 工具别名及 GCC/armcc 风格选项提供有界兼容，不代表完整 GNU GCC 或商用 ARM 编译器。现代驱动支持预处理、汇编/对象输出、诊断、依赖、有界 response 文件与多源顺序编译。未知或未实现选项报错，不提供全部 GCC 参数及 DWARF ELF 输出。
 
-### AMD64 实验性 ABI 计划
+### x86-64 实验性 ABI 计划
 
 `-frecord-sysv-abi` 记录参数/返回元数据；`-fuse-sysv-abi-plan` 记录并消费认证计划，两者仍默认关闭。具名参数/返回支持标量、自然对齐 1–8 字节整数/指针结构体、部分纯浮点结构体（float、两个 float、double）、严格 LP64 16 字节 LL/LD/DL/DD 双字段及自然对齐 8 字节 `{int,float}` / `{float,int}`。use 模式拒绝 packed、位域、union、数组、变参聚合和其他未认证形状；其余可记录计划仍仅供检查。
 
@@ -146,11 +146,21 @@ make 子集支持 24 个文本/控制/诊断函数、变量与替换引用、`ov
 
 [包协议](docs/package-protocol.md) 注册工具别名、CPU、ABI 合同、头文件、选项与规则，既有引擎继续消费外部规则。独立的版本化外部程序通路允许第三方实现新 ISA 的有界整数子集，无需把该 ISA 加到原生 registry：包程序掌握 lowering、标量 ABI 过程、编码及重定位事件。[程序 C 前端](docs/program-c-frontend.md) 已接通三个编译应用的 `-c` 与语法检查；[运行时样例](examples/third-party/engine-programs/README.md) 用固定宿主验证两个独立 ISA、各两种 CPU。专用 xhlinker 也已接通数据形式的[链接描述与重定位规则](docs/generic-engine-link.md)，[集成样例](docs/external-link-example.md)覆盖真实 C 到 ELF/binary 的执行。这不等于任意 C/ABI 覆盖；旧原生引擎仍有 C 政策。详见[验收计划](docs/third-party-engine-v1-plan.md)、[外置化状态](docs/backend-externalization.md)与[后端移植指南](docs/skills/port-backend/SKILL.md)。
 
-每个默认模块声明一个非共享 wasm32 线性内存，initial = maximum = 4 MiB，包含静态数据、C 栈、arena 与 libc 堆。运行时结构、字节码、宿主栈、WASI 和文件系统缓冲增加完整任务 RAM。该上限和桌面 RSS 均不能证明 MCU 可行性，详见 [资源测量](docs/resource-budget.md)。
+模块的非共享 wasm32 线性内存包含静态数据、C 栈、arena 与 libc 堆；默认 general 为 32 MiB，compact 为 4 MiB，large 为 64 MiB。另有针对 NuttX 的显式 7 MiB 线性内存 / 3 MiB arena 候选，已在宿主完成真实 MPY 140 对象、两条 148 输入内部链接及收据续编验证。运行时结构、字节码、宿主栈、WASI 和文件系统缓冲还会增加总任务 RAM，因此不能把 7 MiB 线性内存等同于板端总用量。详见 [资源测量](docs/resource-budget.md)。
 
 目前**没有 wasm32 输出后端，也未完成 Wasm 自举**，这些 Wasm 应用由宿主 Clang 构建，前端/sysroot/runtime 和内存工作仍待完成，见 [Wasm 后端与自举计划](docs/wasm-bootstrap-plan.md)。
 
-默认 XHCC 文件路径已将源文件/include 经有界预处理 sink 写入宿主/SD 文件系统 spool，再由窗口 lexer 读取。该路径启用后已通过四应用完整兼容回归，专项测试还覆盖超过 1 MiB 的主文件/include 尾部在 ARM/RV32 执行，以及超过 1 MiB 的预处理输出。该路径需要可写临时存储，token、宏和 asm span 仍有上限，AST/IR 内存仍随程序复杂度增长。大翻译单元已支撑记录中的主机 make/Python MCU-only MicroPython profile 生成固件及有限 Reset/REPL 仿真，仍不代表任意配置或真机验收。当前顺序为第三方引擎扩展、PC make 完整回归、RAM 优化，再由内置 make 构建 MicroPython；项目所需宿主生成步骤仍显式保留。见 [流式前端与原始 Makefile 验收计划](docs/streaming-frontend-plan.md)。
+默认 XHCC 文件路径已将源文件/include 经有界预处理 sink 写入宿主/SD 文件系统 spool，再由窗口 lexer 读取。该路径启用后已通过四应用完整兼容回归，专项测试还覆盖超过 1 MiB 的主文件/include 尾部在 ARM/RV32 执行，以及超过 1 MiB 的预处理输出。该路径需要可写临时存储，token、宏和 asm span 仍有上限，AST/IR 内存仍随程序复杂度增长。大翻译单元与内置 make 已支撑所记录 MCU-only MicroPython profile 的宿主完整构建、内部链接、收据分代续编和有限 Reset/REPL 仿真；实板证据及主机预准备边界见下节。后续继续优化 RAM、资源访问与恢复流程，推进实板完整工程验收；这些结果不代表任意上游配置均受支持。见 [流式前端与原始 Makefile 验收计划](docs/streaming-frontend-plan.md)。
+
+## BK7258 实板进展与 MPY 边界
+
+在 BK7258 上运行的 NuttX 13.1.1 / WAMR 已完成多 C 文件 demo 的**资源校验 → 实际编译 → 内部链接 ELF/BIN → 产物验证**。板上生成的对象和固件已导出核对，覆盖跨文件调用、头文件及 const/data/BSS，ELF 入口和装载镜像与 BIN 的一致性通过验证。这已是实际 MCU 执行证据，超出了桌面 SD 模拟。
+
+MicroPython（MPY）已分阶段运行验证，当前证据基本支持 XHCC 在 BK7258 上处理大工程的编译与链接能力。**尚未完成一次从资源门到最终固件的连续实板全流程**：校验和编译耗时较长，SPI 读 SD 的稳定性及文件系统/OS 路径访问突发故障中断了多次长任务；这些已定位或观测到的失败位于存储/OS 访问链路，相关运行中未发现 C 编译诊断错误，但这不构成对所有失败根因、完整工程或任意配置的无条件保证。短期内尚无完整实板全量复测结果，分段结果与宿主完整构建也不冒充该验收。
+
+MPY 的构建依赖主机 Python 生成必要文件；当前工作流先在主机运行原项目 Python 生成器，再把所需预准备资源部署到 SD。**C 编译与链接确实由 XHCC 执行**，不是主机参考对象替代；纯链接阶段包则会明确标注其对象由主机上的 XHCC 生成。未来考虑嵌入 MicroPython 内核供内置 make 调用，以运行不太复杂的 Python 构建脚本；这是规划，当前尚未内置 Python 解释器，也不承诺兼容全部 CPython 脚本。
+
+恢复功能已有完成对象收据复用和显式资源校验检查点。默认资源门仍全量 SHA；检查点只有显式确认冻结包后才按文件属性复用已完成项，同大小/同时间戳的内容修改可能无法检测。坏块、身份不匹配和未完成项会回退重验，目录仍重新校验。详见 [资源与检查点合同](docs/prepared-project-resources.md)、[make 与收据续编](docs/make-subset.md)。
 
 ## 验证与许可
 
