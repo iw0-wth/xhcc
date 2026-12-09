@@ -19,6 +19,20 @@ XH Compiler Collection (`xhcc`) currently runs as WASI Preview1 commands with ex
 
 The compiler applications share the frontend, IR and target-engine sources. All four are sibling commands deployed beside one `packages/` tree, with no per-backend child Wasm. The default general build declares **32 MiB initial/maximum Wasm linear memory** for ordinary host projects; compact preserves the original 4 MiB small configuration and large is an explicit 64 MiB option. See [application budget profiles](docs/general-project-budgets.md) for compiler buffers, make/link limits and C-project estimates. These ceilings are not actual use or total task RAM including the host runtime.
 
+## 7 MiB on-board compilation profile (BK7258 / NuttX 13.1.1)
+
+An explicit `xhccm` profile for on-board compilation uses **7 MiB of RAM as Wasm linear memory** (7,340,032 bytes, initial and maximum both 112 Wasm pages), retaining all integrated target architectures, the C frontend, internal make and linker. It is separate from the default 32 MiB general profile and must be selected explicitly:
+
+```sh
+python tools/build.py --runtime nuttx-13.1.1 --budget general --profile expanded --target all --arena-kib 3072 --asm-kib 768 --code-kib 128 --memory-mib 7 --linker-profile project --app xhccm
+```
+
+Output: `build/wasm/dev/nuttx-13.1.1/general/expanded/all/xhccm/xhccm.wasm`; the adjacent `build-config.json` records actual parameters. The compiler arena is 3 MiB, the ASM buffer 768 KiB, the code buffer 128 KiB and the Wasm C stack 128 KiB. Make has a 2 MiB requested-heap cap; the project linker permits up to 256 objects, 2048 sections, 32768 symbols and 4 MiB of requested heap. The arena, buffers, C stack and these heap allocations all reside in the same 7 MiB linear memory; their individual ceilings are not independent RAM reservations guaranteed to fit simultaneously.
+
+Deploy this module with matching `packages/`, a writable temporary directory and project resources on SD. WAMR needs WASI and additional RAM for its interpreter stack, bytecode, WASI/filesystem state and NuttX tasks. **7 MiB is the compiler linear-memory budget, not total board RAM including the RTOS/WAMR.** The NuttX profile enforces no-replace: use an empty new output generation for anything requiring rebuilding, rather than `-B` over existing artifacts.
+
+Within this budget, host execution completed the real 140-object MPY build and two 148-input internal links. Recovery tests completed 32 objects first, compiled only the remaining 108 and linked; full reuse performed zero compilations and still repeated both final links. BK7258 has demo end-to-end and staged MPY execution evidence; one uninterrupted full MPY board workflow remains outstanding. See [board progress](#bk7258-board-progress-and-mpy-boundaries).
+
 ## Build and quick start
 
 Run commands from the repository root unless stated otherwise. The host build needs the WASI SDK, Binaryen and WABT; desktop execution uses Wasmtime. Configure tool locations for your machine rather than relying on the scripts' local Windows fallback paths.

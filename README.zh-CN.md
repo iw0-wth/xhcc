@@ -19,6 +19,20 @@
 
 编译器应用共享前端、IR 与目标引擎源码。四个命令并列部署在唯一的 `packages/` 树旁，不采用逐后端子 Wasm。默认 general 档每个应用的 **Wasm 线性内存初始/上限为 32 MiB**，面向一般宿主工程；compact 保留原 4 MiB 小型配置，large 为显式 64 MiB。编译 arena、缓冲和 make/link 上限及不同 C 工程的估算见[应用预算档位](docs/general-project-budgets.md)。这些不是实际用量或包含宿主运行时的总任务 RAM。
 
+## 7 MiB 上板编译配置（BK7258 / NuttX 13.1.1）
+
+面向上板编译的 `xhccm` 已有 **7 MiB RAM 线性内存配置**（7,340,032 字节，初始和最大均为 112 个 Wasm 页），保留全部已接入目标架构、C 前端、内置 make 和链接器。它与默认 32 MiB general 档并列，需显式构建：
+
+```sh
+python tools/build.py --runtime nuttx-13.1.1 --budget general --profile expanded --target all --arena-kib 3072 --asm-kib 768 --code-kib 128 --memory-mib 7 --linker-profile project --app xhccm
+```
+
+输出：`build/wasm/dev/nuttx-13.1.1/general/expanded/all/xhccm/xhccm.wasm`；相邻 `build-config.json` 记录实际参数。编译 arena 为 3 MiB，ASM 缓冲 768 KiB、code 缓冲 128 KiB、Wasm C 栈 128 KiB；make 的请求堆上限为 2 MiB，project 链接器上限为 256 对象、2048 节、32768 符号及 4 MiB 请求堆。arena、缓冲、C 栈及这些堆分配都位于同一个 7 MiB 线性内存内，各限额不是同时保证可占满的独立 RAM 配额。
+
+将此模块与匹配的 `packages/`、可写临时目录和工程资源一起部署到 SD；WAMR 需启用 WASI，并为解释器栈、字节码、WASI/文件系统与 NuttX 任务另留 RAM。**7 MiB 是编译器的线性内存预算，不是包含 RTOS/WAMR 的板端总 RAM。** NuttX 档强制 no-replace，每次需要重建的输出应使用空的新代次；不要用 `-B` 覆盖旧产物。
+
+该预算已通过宿主真实 MPY 140 对象及两条 148 输入内部链接；恢复测试先完成 32 个对象，再仅编剩余 108 个并链接，全复用时则零编译、仍重新双链接。BK7258 上已有 demo 全流程和 MPY 分段执行证据；完整 MPY 一次连续实板全流程仍未完成，详见[实板进展](#bk7258-实板进展与-mpy-边界)。
+
 ## 构建与快速使用
 
 除特别说明外，命令均在仓库根目录运行。宿主构建需要 WASI SDK、Binaryen、WABT，桌面运行使用 Wasmtime。请按本机环境配置工具位置，不依赖脚本内的本地 Windows 回退路径。
