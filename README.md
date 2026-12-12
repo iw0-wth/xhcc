@@ -8,6 +8,8 @@
 
 XH Compiler Collection (`xhcc`) currently runs as WASI Preview1 commands with external target packages, a bounded make/GCC-compatible interface and a shared ARM/RV32 standard-ELF linker. Desktop execution, SD deployment and the complete demo resource-validation/compilation/linking workflow on BK7258 (NuttX 13.1.1 / WAMR) are tested. MPY has staged board evidence; uninterrupted full-project board acceptance is still in progress, and total NuttX/WAMR task memory requires separate measurement. Copying a package directory extends a supported engine; an arbitrary new ISA can require engine development.
 
+A detailed Chinese guide covers entry points, argument mapping, the frontend/IR/backend, external engine VM, packages and make dispatch: [architecture and runtime logic](docs/xhcc-architecture-and-runtime.zh-CN.md).
+
 ## Four applications
 
 | Application | Contents and purpose |

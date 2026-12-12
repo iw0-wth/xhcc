@@ -86,7 +86,7 @@ def build(target,app):
         elif rel=='link/main.c':continue
         if app=='xhccn' and rel.startswith('link/'):continue
         if rel.startswith('stages/'):continue
-        if rel.startswith('make/') and app!='xhccm':continue
+        if rel.startswith('make/') and app!='xhccm' and rel!='make/sha256.c':continue
         if rel.startswith('backend/riscv32/') and target not in ('all','riscv32'):continue
         if rel.startswith('backend/x86_64/') and target not in ('all','x86','x86_64'):continue
         if rel.startswith('backend/c/') and target not in ('all','c'):continue

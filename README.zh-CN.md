@@ -8,6 +8,8 @@
 
 曦和编译器（`xhcc`）当前以 WASI Preview1 command 运行，具备外部目标包、有界 make/GCC 兼容接口和共享 ARM/RV32 标准 ELF 链接器，已验证桌面执行、SD 部署及 BK7258（NuttX 13.1.1 / WAMR）上的 demo 资源校验、编译与链接全流程。MPY 已有分段实板验证，完整工程的连续实板验收仍在推进；NuttX/WAMR 总任务内存仍需独立测量。复制包目录可扩展已有引擎，任意新 ISA 仍可能需要开发引擎。
 
+运行入口、参数映射、前端/IR/后端、外部 engine VM、包协议及 make 调度的完整说明见[架构与运行逻辑](docs/xhcc-architecture-and-runtime.zh-CN.md)。
+
 ## 四个应用
 
 | 应用 | 内容与用途 |
