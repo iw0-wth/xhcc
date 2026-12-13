@@ -1,0 +1,138 @@
+﻿diff --git a/src/link/elf_link.c b/src/link/elf_link.c
+index 36dbd3c..c2e9575 100644
+--- a/src/link/elf_link.c
++++ b/src/link/elf_link.c
+@@ -86,10 +86,24 @@ static unsigned char *load(Link *l,const char *path,int *len,XhElfView *v) {
+     }
+     *len=n;return p;
+ }
++/* scan() appends contiguous symbol ranges in input order. Empty objects may
++ * share a base; upper_bound selects the last such object before checking it. */
++static Obj *owner_for_symbol(Link *l,unsigned index) {
++    unsigned lo=0,hi=l->objects;
++    Obj *o;
++    while(lo<hi) {
++        unsigned mid=lo+(hi-lo)/2u;
++        if(l->obj[mid].base<=index)lo=mid+1u;else hi=mid;
++    }
++    if(!lo)return NULL;
++    o=&l->obj[lo-1u];
++    return index>=o->base && index-o->base<o->ny?o:NULL;
++}
+ static Sym *symbol(Link *l,unsigned index,Obj **owner) {
+-    unsigned i;
+-    for(i=0;i<XH_ELF_LINK_MAX_OBJECTS;i++) { Obj *o=&l->obj[i];if(index>=o->base && index-o->base<o->ny) {if(owner)*owner=o;return &o->sym[index-o->base];} }
+-    return NULL;
++    Obj *o=owner_for_symbol(l,index);
++    if(!o)return NULL;
++    if(owner)*owner=o;
++    return &o->sym[index-o->base];
+ }
+ static const char *symname(Link *l,unsigned index) { Obj *o;Sym *s=symbol(l,index,&o);return o->names+s->name; }
+ static int rank_sym(const Sym *s) {
+@@ -153,27 +167,79 @@ static int scan(Link *l,const char *path,Obj *o) {
+     l->total_sections+=o->ns;l->total_symbols+=o->ny;drop(l,p,(size_t)len+1u);return 0;
+ bad: drop(l,p,(size_t)len+1u);return -1;
+ }
++/* One index per symbol, with no pointers, recursion or auxiliary sort buffer. */
++static int global_index_less(Link *l,uint32_t a,uint32_t b) {
++    int cmp=strcmp(symname(l,a),symname(l,b));
++    return cmp<0 || (!cmp && a<b);
++}
++static void global_sift(Link *l,uint32_t *order,unsigned root,unsigned n) {
++    while(root<n/2u) {
++        unsigned child=root*2u+1u;uint32_t tmp;
++        if(child+1u<n && global_index_less(l,order[child],order[child+1u]))child++;
++        if(!global_index_less(l,order[root],order[child]))break;
++        tmp=order[root];order[root]=order[child];order[child]=tmp;root=child;
++    }
++}
+ static int globals(Link *l) {
+-    unsigned i,j;
+-    for(i=0;i<l->total_symbols;i++) {
+-        Sym *a=symbol(l,i,NULL);unsigned best=i;uint32_t common_size=0,common_align=1;int strong=-1;
+-        if(!a->bind || !symname(l,i)[0])continue;
+-        for(j=0;j<l->total_symbols;j++) {
+-            Sym *b=symbol(l,j,NULL);int r;
+-            if(!b->bind || strcmp(symname(l,i),symname(l,j)))continue;
+-            r=rank_sym(b);
+-            if(r==3){if(strong>=0 && (unsigned)strong!=j)return fail(l,"duplicate strong symbol: %s",symname(l,i));strong=(int)j;}
+-            if(r>rank_sym(symbol(l,best,NULL)))best=j;
++    uint32_t *order;size_t bytes=(size_t)l->total_symbols*sizeof(*order);
++    unsigned n=l->total_symbols,i,start,end,stop=n;const char *error=NULL;
++    if(!n)return 0;
++    order=(uint32_t *)take(l,bytes);if(!order)return -1;
++    for(i=0;i<n;i++)order[i]=i;
++    for(i=n/2u;i;i--)global_sift(l,order,i-1u,n);
++    for(i=n;i>1u;i--) {
++        uint32_t tmp=order[0];order[0]=order[i-1u];order[i-1u]=tmp;
++        global_sift(l,order,0,i-1u);
++    }
++    /* Validate without mutation first. Each group's first nonlocal outer has
++     * the same inner error, in original index order. The smallest such outer
++     * is the original stopping point, irrespective of lexical name order. */
++    for(start=0;start<n;start=end) {
++        unsigned first=n,strong=n;const char *name=symname(l,order[start]);
++        for(end=start+1u;end<n && !strcmp(name,symname(l,order[end]));end++){}
++        if(!name[0])continue;
++        for(i=start;i<end;i++) {
++            Sym *b=symbol(l,order[i],NULL);const char *why=NULL;
++            if(!b->bind)continue;
++            if(first==n)first=order[i];
++            if(rank_sym(b)==3) {
++                if(strong!=n)why="duplicate strong symbol: %s";
++                strong=order[i];
++            }
++            if(!why && b->shndx==XH_ELF_SHN_COMMON &&
++               (!b->value || b->value>65536u || (b->value&(b->value-1u))))
++                why="invalid COMMON alignment: %s";
++            if(why) {if(first<stop){stop=first;error=why;}break;}
++        }
++    }
++    /* Groups are independent. Apply only outer indexes before the stopping
++     * point, preserving even the partial Sym state on an error. For a fixed
++     * group, equal ranks retain the outer itself; lower ranks select the first
++     * maximum. COMMON maxima are invariant under the original mutations. */
++    for(start=0;start<n;start=end) {
++        unsigned best=n;int rank=-1;uint32_t size=0,align=1;
++        const char *name=symname(l,order[start]);
++        for(end=start+1u;end<n && !strcmp(name,symname(l,order[end]));end++){}
++        if(!name[0])continue;
++        for(i=start;i<end;i++) {
++            Sym *b=symbol(l,order[i],NULL);int r;
++            if(!b->bind)continue;
++            r=rank_sym(b);if(r>rank){rank=r;best=order[i];}
+             if(b->shndx==XH_ELF_SHN_COMMON) {
+-                if(b->size>common_size)common_size=b->size;
+-                if(!b->value || b->value>65536u || (b->value&(b->value-1u)))return fail(l,"invalid COMMON alignment: %s",symname(l,i));
+-                if(b->value>common_align)common_align=b->value;
++                if(b->size>size)size=b->size;
++                if(b->value>align)align=b->value;
+             }
+         }
+-        a->winner=(int32_t)best;
+-        if(symbol(l,best,NULL)->shndx==XH_ELF_SHN_COMMON) {Sym *b=symbol(l,best,NULL);b->size=common_size;b->value=common_align;}
++        for(i=start;i<end;i++) {
++            unsigned idx=order[i],winner;Sym *a=symbol(l,idx,NULL),*b;
++            if(!a->bind || idx>=stop)continue;
++            winner=rank_sym(a)==rank?idx:best;
++            a->winner=(int32_t)winner;b=symbol(l,winner,NULL);
++            if(b->shndx==XH_ELF_SHN_COMMON){b->size=size;b->value=align;}
++        }
+     }
+-    return 0;
++    if(error)fail(l,error,symname(l,stop));
++    drop(l,order,bytes);return error?-1:0;
+ }
+ static int resolve(Link *l,unsigned idx,uint32_t *value,unsigned *thumb,unsigned *undefweak);
+ static int script_lookup(void *user,int kind,const char *name,uint32_t *value) {
+@@ -433,7 +499,8 @@ static int stream_metadata(Link *l,FsSpool *spool,const char *path,const unsigne
+     for(i=0;i<l->objects;i++)for(j=1;j<l->obj[i].ns;j++) {
+         Obj *o=&l->obj[i];Sec *s=&o->sec[j];uint32_t z;if(!s->out)continue;
+         z=(uint32_t)strlen(o->names+s->name)+1u;
+-        if(cursor>strsize || z>strsize-cursor)return fail(l,"ELF metadata budget exceeded");cursor+=z;
++        if(cursor>strsize || z>strsize-cursor)return fail(l,"ELF metadata budget exceeded");
++        cursor+=z;
+     }
+     commonname=cursor;symnameoff=cursor+8u;strname=cursor+16u;
+     if(cursor>strsize || 24u>strsize-cursor)return fail(l,"ELF metadata budget exceeded");

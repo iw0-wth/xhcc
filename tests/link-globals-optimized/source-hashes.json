@@ -1,0 +1,14 @@
+﻿[
+    {
+        "path":  "src/link/elf_link.c",
+        "sha256":  "4e74a78f766c854ecd62c7dc828e5591c2503c69c6dd4e12b634bd006ba67522"
+    },
+    {
+        "path":  "include/xh_elf_link.h",
+        "sha256":  "016530b6247378d3e7ec1328e4b87e186e8a94b3845cda18a20238dc6ccace82"
+    },
+    {
+        "path":  "tests/link-globals-optimized/elf_link.original.c",
+        "sha256":  "167341aa2ce3ee8043ca2043fb343c5421fb4ea3334419e7f9f76fb311c9eaeb"
+    }
+]

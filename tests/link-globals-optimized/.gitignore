@@ -1,0 +1,7 @@
+*.generated.c
+*.exe
+*.o
+*.state
+*.bin
+*.elf
+__pycache__/

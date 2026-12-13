@@ -1,0 +1,18 @@
+{
+  "original": {
+    "seconds": 45.34765119999793,
+    "report": "rc=0 peak=1911828 objects=148 sections=2047 symbols=22275 output=1351124 error=",
+    "sha256": "f8273f2172c0f243b383733121af03c8593310fd444ca083ff84d820535f41e6",
+    "bytes": 1351124
+  },
+  "optimized": {
+    "seconds": 2.8937466999996104,
+    "report": "rc=0 peak=1911828 objects=148 sections=2047 symbols=22275 output=1351124 error=",
+    "sha256": "f8273f2172c0f243b383733121af03c8593310fd444ca083ff84d820535f41e6",
+    "bytes": 1351124
+  },
+  "optimized_3mib": {
+    "report": "rc=0 peak=1911828 objects=148 sections=2047 symbols=22275 output=1351124 error=",
+    "limit": 3145728
+  }
+}

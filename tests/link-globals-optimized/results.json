@@ -1,0 +1,100 @@
+{
+  "oracle_sha256": "167341aa2ce3ee8043ca2043fb343c5421fb4ea3334419e7f9f76fb311c9eaeb",
+  "cases": 1515,
+  "results": {
+    "sorted": [
+      {
+        "rc": 0,
+        "symbols": 12000,
+        "seconds": 7.149,
+        "comparisons": 144000000,
+        "lookups": 432048000,
+        "peak": 0,
+        "leaked": 0
+      },
+      {
+        "rc": 0,
+        "symbols": 12000,
+        "seconds": 0.014,
+        "comparisons": 323945,
+        "lookups": 695892,
+        "peak": 48000,
+        "leaked": 0
+      }
+    ],
+    "reverse": [
+      {
+        "rc": 0,
+        "symbols": 12000,
+        "seconds": 5.6,
+        "comparisons": 144000000,
+        "lookups": 432048000,
+        "peak": 0,
+        "leaked": 0
+      },
+      {
+        "rc": 0,
+        "symbols": 12000,
+        "seconds": 0.012,
+        "comparisons": 302215,
+        "lookups": 652432,
+        "peak": 48000,
+        "leaked": 0
+      }
+    ],
+    "all-equal": [
+      {
+        "rc": 0,
+        "symbols": 12000,
+        "seconds": 6.004,
+        "comparisons": 144000000,
+        "lookups": 576036000,
+        "peak": 0,
+        "leaked": 0
+      },
+      {
+        "rc": 0,
+        "symbols": 12000,
+        "seconds": 0.005,
+        "comparisons": 323945,
+        "lookups": 671894,
+        "peak": 48000,
+        "leaked": 0
+      }
+    ],
+    "corpus": [
+      {
+        "rc": 0,
+        "symbols": 22275,
+        "seconds": 33.789,
+        "comparisons": 194128489,
+        "lookups": 699999093,
+        "peak": 0,
+        "leaked": 0
+      },
+      {
+        "rc": 0,
+        "symbols": 22275,
+        "seconds": 0.043,
+        "comparisons": 617185,
+        "lookups": 1286256,
+        "peak": 89100,
+        "leaked": 0
+      }
+    ]
+  },
+  "corpus": {
+    "objects": 148,
+    "bytes": 1498068,
+    "ordered_crc32": "c84c2da4"
+  },
+  "budget_below": {
+    "rc": -1,
+    "symbols": 22275,
+    "seconds": 0.0,
+    "comparisons": 0,
+    "lookups": 0,
+    "peak": 0,
+    "leaked": 0
+  }
+}

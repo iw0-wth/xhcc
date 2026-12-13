@@ -1,0 +1,742 @@
+[
+  {
+    "path": "objects/py/mpstate.o",
+    "bytes": 4024,
+    "sha256": "4bd9f7c681515fa63fc5cacdf7a6df71cd94030335e4cfd03b003e879ed1ac0e"
+  },
+  {
+    "path": "objects/py/nlr.o",
+    "bytes": 5388,
+    "sha256": "0cede345ba498eb147e1898dc0c17e3df1da12677f49009ecd97a3c385b1543d"
+  },
+  {
+    "path": "objects/py/nlrx86.o",
+    "bytes": 4024,
+    "sha256": "95ef86b562ec8764dd7450b3f8c992d45160e9c66c373b448df24d2954a3373c"
+  },
+  {
+    "path": "objects/py/nlrx64.o",
+    "bytes": 4024,
+    "sha256": "95ef86b562ec8764dd7450b3f8c992d45160e9c66c373b448df24d2954a3373c"
+  },
+  {
+    "path": "objects/py/nlrthumb.o",
+    "bytes": 11536,
+    "sha256": "fe13377f92cd6ff81ec545920983dc20240dd1ed4bd017f6d95ef7947c3df9ba"
+  },
+  {
+    "path": "objects/py/nlraarch64.o",
+    "bytes": 4024,
+    "sha256": "95ef86b562ec8764dd7450b3f8c992d45160e9c66c373b448df24d2954a3373c"
+  },
+  {
+    "path": "objects/py/nlrmips.o",
+    "bytes": 4024,
+    "sha256": "95ef86b562ec8764dd7450b3f8c992d45160e9c66c373b448df24d2954a3373c"
+  },
+  {
+    "path": "objects/py/nlrpowerpc.o",
+    "bytes": 4024,
+    "sha256": "95ef86b562ec8764dd7450b3f8c992d45160e9c66c373b448df24d2954a3373c"
+  },
+  {
+    "path": "objects/py/nlrxtensa.o",
+    "bytes": 4024,
+    "sha256": "95ef86b562ec8764dd7450b3f8c992d45160e9c66c373b448df24d2954a3373c"
+  },
+  {
+    "path": "objects/py/nlrrv32.o",
+    "bytes": 4024,
+    "sha256": "95ef86b562ec8764dd7450b3f8c992d45160e9c66c373b448df24d2954a3373c"
+  },
+  {
+    "path": "objects/py/nlrrv64.o",
+    "bytes": 4024,
+    "sha256": "95ef86b562ec8764dd7450b3f8c992d45160e9c66c373b448df24d2954a3373c"
+  },
+  {
+    "path": "objects/py/nlrloong64.o",
+    "bytes": 4024,
+    "sha256": "95ef86b562ec8764dd7450b3f8c992d45160e9c66c373b448df24d2954a3373c"
+  },
+  {
+    "path": "objects/py/nlrsetjmp.o",
+    "bytes": 4024,
+    "sha256": "95ef86b562ec8764dd7450b3f8c992d45160e9c66c373b448df24d2954a3373c"
+  },
+  {
+    "path": "objects/py/malloc.o",
+    "bytes": 5256,
+    "sha256": "48c99d617bacad720cfa6bb079a3e66728b90eb046f831a3ec24faa4978028a7"
+  },
+  {
+    "path": "objects/py/gc.o",
+    "bytes": 34408,
+    "sha256": "360c6d3efc9d40fc7d7c4c47633c81700443e1e59abb641e3a0d86cc64f48fd9"
+  },
+  {
+    "path": "objects/py/pystack.o",
+    "bytes": 4200,
+    "sha256": "20c9a9e846b457c684a627951908746208965c2af1e2b6b18116271406c0d461"
+  },
+  {
+    "path": "objects/py/qstr.o",
+    "bytes": 25952,
+    "sha256": "bc95e42f74d97128045bf7533cde07a8e8f616c0e668fcc0a40cc4dc24f1e3a9"
+  },
+  {
+    "path": "objects/py/vstr.o",
+    "bytes": 10336,
+    "sha256": "d223df2db63eb3fa62c475139e520c0e1fcdb835145d11636863602df6b33d3a"
+  },
+  {
+    "path": "objects/py/mpprint.o",
+    "bytes": 24592,
+    "sha256": "e069a0082cb78bab25e62dd1cffb8a3fa4795ce27eb18d4ed49d3ccfefde3697"
+  },
+  {
+    "path": "objects/py/unicode.o",
+    "bytes": 4360,
+    "sha256": "39eafc7685836c0f898a223ef0413525dd07625d227fb1c2413a8f1ef37fd219"
+  },
+  {
+    "path": "objects/py/mpz.o",
+    "bytes": 940,
+    "sha256": "678421ed28eaf3559383cf3c8215a60990c7349e3b7f29702fe8d695bb25c4fb"
+  },
+  {
+    "path": "objects/py/reader.o",
+    "bytes": 6128,
+    "sha256": "b0c496dbee5431a161e9bb64a8aee30529572e24027362ce0697a0ef808f0da7"
+  },
+  {
+    "path": "objects/py/lexer.o",
+    "bytes": 34760,
+    "sha256": "580df11f49e5c4faf0fe525f426beae03ab084be7b024b5ea5840d2dc47d3a99"
+  },
+  {
+    "path": "objects/py/parse.o",
+    "bytes": 31768,
+    "sha256": "7daa8147767d693f7e08ce2384f291deaa1992094f0bd398daf50db0c9486c3e"
+  },
+  {
+    "path": "objects/py/scope.o",
+    "bytes": 9148,
+    "sha256": "13b6ae72501b0547002374f9e4feb5b00f0ffe0a848ee8292ea5506d99df481e"
+  },
+  {
+    "path": "objects/py/compile.o",
+    "bytes": 139160,
+    "sha256": "94d267af47d5d31b8b28ba58a9f35fd59bb55d7a731f0e5becaee38731ceac58"
+  },
+  {
+    "path": "objects/py/emitcommon.o",
+    "bytes": 9212,
+    "sha256": "2b2b8c1a55eb1f3c22ba6de15e6718dc5bb2cf964ab012288074386ada95867e"
+  },
+  {
+    "path": "objects/py/emitbc.o",
+    "bytes": 34072,
+    "sha256": "78a48d3d7de3c7cb1f85cd36fbffbce92a2bf6f78ff22679f1b878e43fe9b7db"
+  },
+  {
+    "path": "objects/py/asmbase.o",
+    "bytes": 4104,
+    "sha256": "576474a09c25f054bb213c16ef2012a92739ea2136287141a53a7f1c327db5d9"
+  },
+  {
+    "path": "objects/py/asmx64.o",
+    "bytes": 1036,
+    "sha256": "c658b426bd4fc5377e2b4e316b84a2ce967eca49d1304aeb50da014216b2339e"
+  },
+  {
+    "path": "objects/py/emitnx64.o",
+    "bytes": 940,
+    "sha256": "678421ed28eaf3559383cf3c8215a60990c7349e3b7f29702fe8d695bb25c4fb"
+  },
+  {
+    "path": "objects/py/asmx86.o",
+    "bytes": 1036,
+    "sha256": "c658b426bd4fc5377e2b4e316b84a2ce967eca49d1304aeb50da014216b2339e"
+  },
+  {
+    "path": "objects/py/emitnx86.o",
+    "bytes": 4696,
+    "sha256": "bda0ac4351dc653205c6390cbb86893378ff08c57993193884250ffda7abb665"
+  },
+  {
+    "path": "objects/py/asmthumb.o",
+    "bytes": 1036,
+    "sha256": "c658b426bd4fc5377e2b4e316b84a2ce967eca49d1304aeb50da014216b2339e"
+  },
+  {
+    "path": "objects/py/emitnthumb.o",
+    "bytes": 940,
+    "sha256": "678421ed28eaf3559383cf3c8215a60990c7349e3b7f29702fe8d695bb25c4fb"
+  },
+  {
+    "path": "objects/py/emitinlinethumb.o",
+    "bytes": 4912,
+    "sha256": "baf75cbc30d3074a1e7be4724025bb95561928e5bd6c5e6e4403461301930517"
+  },
+  {
+    "path": "objects/py/asmarm.o",
+    "bytes": 1036,
+    "sha256": "c658b426bd4fc5377e2b4e316b84a2ce967eca49d1304aeb50da014216b2339e"
+  },
+  {
+    "path": "objects/py/emitnarm.o",
+    "bytes": 940,
+    "sha256": "678421ed28eaf3559383cf3c8215a60990c7349e3b7f29702fe8d695bb25c4fb"
+  },
+  {
+    "path": "objects/py/asmxtensa.o",
+    "bytes": 4200,
+    "sha256": "20c9a9e846b457c684a627951908746208965c2af1e2b6b18116271406c0d461"
+  },
+  {
+    "path": "objects/py/emitnxtensa.o",
+    "bytes": 940,
+    "sha256": "678421ed28eaf3559383cf3c8215a60990c7349e3b7f29702fe8d695bb25c4fb"
+  },
+  {
+    "path": "objects/py/emitinlinextensa.o",
+    "bytes": 4912,
+    "sha256": "baf75cbc30d3074a1e7be4724025bb95561928e5bd6c5e6e4403461301930517"
+  },
+  {
+    "path": "objects/py/emitnxtensawin.o",
+    "bytes": 940,
+    "sha256": "678421ed28eaf3559383cf3c8215a60990c7349e3b7f29702fe8d695bb25c4fb"
+  },
+  {
+    "path": "objects/py/asmrv32.o",
+    "bytes": 4912,
+    "sha256": "baf75cbc30d3074a1e7be4724025bb95561928e5bd6c5e6e4403461301930517"
+  },
+  {
+    "path": "objects/py/emitnrv32.o",
+    "bytes": 940,
+    "sha256": "678421ed28eaf3559383cf3c8215a60990c7349e3b7f29702fe8d695bb25c4fb"
+  },
+  {
+    "path": "objects/py/emitinlinerv32.o",
+    "bytes": 4912,
+    "sha256": "baf75cbc30d3074a1e7be4724025bb95561928e5bd6c5e6e4403461301930517"
+  },
+  {
+    "path": "objects/py/emitndebug.o",
+    "bytes": 940,
+    "sha256": "678421ed28eaf3559383cf3c8215a60990c7349e3b7f29702fe8d695bb25c4fb"
+  },
+  {
+    "path": "objects/py/formatfloat.o",
+    "bytes": 940,
+    "sha256": "678421ed28eaf3559383cf3c8215a60990c7349e3b7f29702fe8d695bb25c4fb"
+  },
+  {
+    "path": "objects/py/parsenumbase.o",
+    "bytes": 3088,
+    "sha256": "72821dc0d5ffd7c24b31f2e6fb875b4f3e9af5e9b072f19a5e21e05a775fc5af"
+  },
+  {
+    "path": "objects/py/parsenum.o",
+    "bytes": 9212,
+    "sha256": "bfd00b7764c5b47d5f8286e3754d9d52a9354ac5e88e74b03369cc4b2fee35cb"
+  },
+  {
+    "path": "objects/py/emitglue.o",
+    "bytes": 5676,
+    "sha256": "c7cd0c9cbf63a9193c81777726a20a8c02c1945a3380bc6cedccfbe2a59042f8"
+  },
+  {
+    "path": "objects/py/persistentcode.o",
+    "bytes": 4804,
+    "sha256": "6fe02c8258e133a67a1ce4959c027031545400c47ac619728bba9d55ac195681"
+  },
+  {
+    "path": "objects/py/runtime.o",
+    "bytes": 68604,
+    "sha256": "72ef81dcdd4de1b8e89a375399f3a5a68a858e7158302c13279178b26b4358b2"
+  },
+  {
+    "path": "objects/py/runtime_utils.o",
+    "bytes": 8044,
+    "sha256": "c7608b91399de3723cb2b2bae2278b51b073c01d2280f55626e0001423504180"
+  },
+  {
+    "path": "objects/py/scheduler.o",
+    "bytes": 5408,
+    "sha256": "34b4d8e4c5323125b55b97cea2e41ff91ee7534f241b5f468195e6508a6f9473"
+  },
+  {
+    "path": "objects/py/nativeglue.o",
+    "bytes": 4764,
+    "sha256": "2771ed7c9526b8b067d713a530c01cf66d9cc7e5074f3e1fb7277d2414d7a2f5"
+  },
+  {
+    "path": "objects/py/pairheap.o",
+    "bytes": 8172,
+    "sha256": "bf7913f88d3a1977ce26a25a6be7609b26bfc15f6d03519ade73221755c5f5e8"
+  },
+  {
+    "path": "objects/py/ringbuf.o",
+    "bytes": 6228,
+    "sha256": "4534f8837da47d95602034b7e30952ad141fff41eaa2735191234f3a20051945"
+  },
+  {
+    "path": "objects/py/cstack.o",
+    "bytes": 4476,
+    "sha256": "7427315c2f81f67eb2952fec6547a8bbad3c016893b7832bf3b4452ff32454ad"
+  },
+  {
+    "path": "objects/py/stackctrl.o",
+    "bytes": 4484,
+    "sha256": "7cbe5980ac4597a2acebc2c88f7ffe6865d1e7ac219c7dfa7cd21811eff5f05b"
+  },
+  {
+    "path": "objects/py/argcheck.o",
+    "bytes": 7744,
+    "sha256": "ec8bdd5f6c685c039d7b8b45d2b54c5314f294fdb833599c82d79121df0501bf"
+  },
+  {
+    "path": "objects/py/warning.o",
+    "bytes": 4912,
+    "sha256": "baf75cbc30d3074a1e7be4724025bb95561928e5bd6c5e6e4403461301930517"
+  },
+  {
+    "path": "objects/py/profile.o",
+    "bytes": 4104,
+    "sha256": "576474a09c25f054bb213c16ef2012a92739ea2136287141a53a7f1c327db5d9"
+  },
+  {
+    "path": "objects/py/map.o",
+    "bytes": 13548,
+    "sha256": "1395a2f084dacac4b5cb0f9793cdd5b5194e3046476788c49828b60f72878880"
+  },
+  {
+    "path": "objects/py/obj.o",
+    "bytes": 25492,
+    "sha256": "7dd0e5eda579cfe549f7c5c60100fdd95fa430e547b023b7eea27ac0668aefbd"
+  },
+  {
+    "path": "objects/py/objarray.o",
+    "bytes": 4144,
+    "sha256": "bd1544787870aad51b4d26cc650af0aea32a20a5f8110ab0599b81438a3a1f09"
+  },
+  {
+    "path": "objects/py/objattrtuple.o",
+    "bytes": 3996,
+    "sha256": "49e3ff79406e24c383c8c76ea739562943fbbdfa1985c676739b1f7e965ea988"
+  },
+  {
+    "path": "objects/py/objbool.o",
+    "bytes": 6752,
+    "sha256": "67f8e153acc538c7206db1119c23347d9533a30d6bed5a75936345da6bf7fd09"
+  },
+  {
+    "path": "objects/py/objboundmeth.o",
+    "bytes": 6740,
+    "sha256": "7d03b130120402be009f109cee0bb1ff30b6d1759449f4631d29e2a6712d2078"
+  },
+  {
+    "path": "objects/py/objcell.o",
+    "bytes": 4204,
+    "sha256": "552983e0434144df17738b039a8aeb8cb42e6beb2f725ed362410bd2b61d013b"
+  },
+  {
+    "path": "objects/py/objclosure.o",
+    "bytes": 5576,
+    "sha256": "f7eb388fa9fd4ead088c6076861f7c49e8d4ccdde8183a28c2c4e8ab7646943a"
+  },
+  {
+    "path": "objects/py/objcode.o",
+    "bytes": 4104,
+    "sha256": "576474a09c25f054bb213c16ef2012a92739ea2136287141a53a7f1c327db5d9"
+  },
+  {
+    "path": "objects/py/objcomplex.o",
+    "bytes": 4200,
+    "sha256": "20c9a9e846b457c684a627951908746208965c2af1e2b6b18116271406c0d461"
+  },
+  {
+    "path": "objects/py/objdeque.o",
+    "bytes": 4104,
+    "sha256": "576474a09c25f054bb213c16ef2012a92739ea2136287141a53a7f1c327db5d9"
+  },
+  {
+    "path": "objects/py/objdict.o",
+    "bytes": 28916,
+    "sha256": "2677196f849d432e12affc68b7f42835a36c03a0b3bb94c759d0a413f9939a35"
+  },
+  {
+    "path": "objects/py/objenumerate.o",
+    "bytes": 4104,
+    "sha256": "576474a09c25f054bb213c16ef2012a92739ea2136287141a53a7f1c327db5d9"
+  },
+  {
+    "path": "objects/py/objexcept.o",
+    "bytes": 20368,
+    "sha256": "942b5ddecbc3bd85ab34fe6f33147809e6cd7dbb6244b3489f0e600440f03946"
+  },
+  {
+    "path": "objects/py/objfilter.o",
+    "bytes": 4104,
+    "sha256": "576474a09c25f054bb213c16ef2012a92739ea2136287141a53a7f1c327db5d9"
+  },
+  {
+    "path": "objects/py/objfloat.o",
+    "bytes": 4200,
+    "sha256": "20c9a9e846b457c684a627951908746208965c2af1e2b6b18116271406c0d461"
+  },
+  {
+    "path": "objects/py/objfun.o",
+    "bytes": 12528,
+    "sha256": "dbb6ab8d5aa707e73a2d4ec5aed7928b9d0d1ed8dfe5ac8eab44a4643b271953"
+  },
+  {
+    "path": "objects/py/objgenerator.o",
+    "bytes": 11912,
+    "sha256": "2fdf7ff4679c5e6102902a2b1ddfff0b6404cfec678a543273db4400c172e3e6"
+  },
+  {
+    "path": "objects/py/objgetitemiter.o",
+    "bytes": 5516,
+    "sha256": "2ef4c44eed6e69318b8b1bb0ba013fb18c79c5f79b0e1cab3b19d91c07db4146"
+  },
+  {
+    "path": "objects/py/objint.o",
+    "bytes": 21956,
+    "sha256": "9c247f52fb090ceeab28a88b21c32ae519841fd32ecf11e5d61aded687c837d9"
+  },
+  {
+    "path": "objects/py/objint_longlong.o",
+    "bytes": 6364,
+    "sha256": "1c54448b2d2cc42ae1f9b49fd36611daef48151ce19528acdd2d330dc381a692"
+  },
+  {
+    "path": "objects/py/objint_mpz.o",
+    "bytes": 6460,
+    "sha256": "22c4aaf97d0aad08ec5703a80386162b3d5fc4fd9ebee75bba21ac1840eb49fc"
+  },
+  {
+    "path": "objects/py/objlist.o",
+    "bytes": 28668,
+    "sha256": "844a10e94dd7841d6227080db48698099f20e3bccb720b7442c3ad8133a66210"
+  },
+  {
+    "path": "objects/py/objmap.o",
+    "bytes": 5992,
+    "sha256": "bb24f950589e1889bd68f384ca07af5705efec041323484d82e21f613d7c422c"
+  },
+  {
+    "path": "objects/py/objmodule.o",
+    "bytes": 10416,
+    "sha256": "687034c26a72b1b3d7db650583e45abfac9abc55536a0987285250ea5e1ab038"
+  },
+  {
+    "path": "objects/py/objobject.o",
+    "bytes": 4680,
+    "sha256": "5bd9f9f0d6f002cccf1e64ef559a2459dd388ac8c43ba3aaf8718ff175c8b1fc"
+  },
+  {
+    "path": "objects/py/objpolyiter.o",
+    "bytes": 4272,
+    "sha256": "a9a2836debd7698651987347bf46fa245635a15b11c6669e17196ca36613a28c"
+  },
+  {
+    "path": "objects/py/objproperty.o",
+    "bytes": 4104,
+    "sha256": "576474a09c25f054bb213c16ef2012a92739ea2136287141a53a7f1c327db5d9"
+  },
+  {
+    "path": "objects/py/objnone.o",
+    "bytes": 4476,
+    "sha256": "4cea4d78755917727d47b2ad1c9c2f5f5d71837cada1fa0476b87581bd45b90b"
+  },
+  {
+    "path": "objects/py/objnamedtuple.o",
+    "bytes": 4144,
+    "sha256": "bd1544787870aad51b4d26cc650af0aea32a20a5f8110ab0599b81438a3a1f09"
+  },
+  {
+    "path": "objects/py/objrange.o",
+    "bytes": 9268,
+    "sha256": "53146b9a15f760f696781d40e816402f5b67f5f35bf893ef967b54c2764e6806"
+  },
+  {
+    "path": "objects/py/objreversed.o",
+    "bytes": 4104,
+    "sha256": "576474a09c25f054bb213c16ef2012a92739ea2136287141a53a7f1c327db5d9"
+  },
+  {
+    "path": "objects/py/objringio.o",
+    "bytes": 940,
+    "sha256": "678421ed28eaf3559383cf3c8215a60990c7349e3b7f29702fe8d695bb25c4fb"
+  },
+  {
+    "path": "objects/py/objset.o",
+    "bytes": 6188,
+    "sha256": "64ee4ebec6f6f384ae57c7971b85cf1f6b19bd4caf496f0ffb36ccb1b480d110"
+  },
+  {
+    "path": "objects/py/objsingleton.o",
+    "bytes": 4264,
+    "sha256": "b116b0a36cb5d0d205e55c5458521fc3b75d694e7c877c960c68ea9f19631506"
+  },
+  {
+    "path": "objects/py/objslice.o",
+    "bytes": 4104,
+    "sha256": "576474a09c25f054bb213c16ef2012a92739ea2136287141a53a7f1c327db5d9"
+  },
+  {
+    "path": "objects/py/objstr.o",
+    "bytes": 98212,
+    "sha256": "025118dc76b7d21172768e19342d1729624f2eb5a2056884dec6babdd7b728e4"
+  },
+  {
+    "path": "objects/py/objstrunicode.o",
+    "bytes": 4144,
+    "sha256": "df95fb873a35ab57daeb2c773a55102793a346dc59109c0b6a431c742d14213e"
+  },
+  {
+    "path": "objects/py/objstringio.o",
+    "bytes": 4804,
+    "sha256": "b476b872251712300a930936d5c4c54faa9b8c8c31903690dadecb677626c1af"
+  },
+  {
+    "path": "objects/py/objtemplate.o",
+    "bytes": 4104,
+    "sha256": "576474a09c25f054bb213c16ef2012a92739ea2136287141a53a7f1c327db5d9"
+  },
+  {
+    "path": "objects/py/objtuple.o",
+    "bytes": 15772,
+    "sha256": "251c1ea5750986c9d33beb5045e14e782e1ecc3f0ed148c73acdd99b43f890be"
+  },
+  {
+    "path": "objects/py/objtype.o",
+    "bytes": 47652,
+    "sha256": "1040d338bf50d9b8459f33b6735836d0702b22a97b6cd8a97767843cada44294"
+  },
+  {
+    "path": "objects/py/objzip.o",
+    "bytes": 5916,
+    "sha256": "afcdcae33b133a2b373ca6bf2548380f2fdb7a1d37b69dec5632ff139217eb70"
+  },
+  {
+    "path": "objects/py/opmethods.o",
+    "bytes": 7028,
+    "sha256": "f0e1ce705acbc0a9c5d6ad1a0c66181646e0dff7966a96ef51b1aec49a9944a5"
+  },
+  {
+    "path": "objects/py/sequence.o",
+    "bytes": 9900,
+    "sha256": "18517ae189a5404b453ba32d05eed63e9377116651896e0adb99dd217011f7ed"
+  },
+  {
+    "path": "objects/py/stream.o",
+    "bytes": 19860,
+    "sha256": "eedd710bbffc09b6780bebaa61b939e177c850b41f0f9a2caf0c6d1d29b48c69"
+  },
+  {
+    "path": "objects/py/binary.o",
+    "bytes": 18760,
+    "sha256": "e9479245cdfc995d7e64370704c2c0701ea243a2c08f120aa103f9243087d28d"
+  },
+  {
+    "path": "objects/py/builtinimport.o",
+    "bytes": 17236,
+    "sha256": "0ba0b7eeaefc1217e3004aeb5be5151a1b94430b05173de6efc27d9e0eed4ea4"
+  },
+  {
+    "path": "objects/py/builtinevex.o",
+    "bytes": 9780,
+    "sha256": "1be26faf9e77305f2e34200e7404a235365921c6ff9245f38a0d9ece48181025"
+  },
+  {
+    "path": "objects/py/builtinhelp.o",
+    "bytes": 6180,
+    "sha256": "e8e919784cfefced7f6b0c2f4de51c83490a2c7956cf32a4993e4945ec4860a1"
+  },
+  {
+    "path": "objects/py/modarray.o",
+    "bytes": 6044,
+    "sha256": "9dc25aedfd97924dbb641650e57a4e1ad1066a0c2dad3d249b400bf7ef1e2b15"
+  },
+  {
+    "path": "objects/py/modbuiltins.o",
+    "bytes": 20560,
+    "sha256": "967edb96f8820f3712beb0c8b1d48977410faae56c9e42bd9a7c74b20ea16a54"
+  },
+  {
+    "path": "objects/py/modcollections.o",
+    "bytes": 6044,
+    "sha256": "9dc25aedfd97924dbb641650e57a4e1ad1066a0c2dad3d249b400bf7ef1e2b15"
+  },
+  {
+    "path": "objects/py/modgc.o",
+    "bytes": 4024,
+    "sha256": "95ef86b562ec8764dd7450b3f8c992d45160e9c66c373b448df24d2954a3373c"
+  },
+  {
+    "path": "objects/py/modio.o",
+    "bytes": 6752,
+    "sha256": "bba48d15e1e3eb32a73726d74e522d0cf1ea388ce910ba6b6865ceb45c394df0"
+  },
+  {
+    "path": "objects/py/modmath.o",
+    "bytes": 6188,
+    "sha256": "19a6c69afa30b711d5d921a0f4c420f3de7a399576ae1c49397817886bcf02df"
+  },
+  {
+    "path": "objects/py/modcmath.o",
+    "bytes": 6044,
+    "sha256": "9dc25aedfd97924dbb641650e57a4e1ad1066a0c2dad3d249b400bf7ef1e2b15"
+  },
+  {
+    "path": "objects/py/modmicropython.o",
+    "bytes": 6284,
+    "sha256": "afc40da1a8374e840bc38d044dd56e6825225feed15b46ca7bf6668440e6f5ee"
+  },
+  {
+    "path": "objects/py/modstring.o",
+    "bytes": 3960,
+    "sha256": "e165c40b966c8732dfd9268d0806289f08e88b95c60f12bfd49d8a9453edd343"
+  },
+  {
+    "path": "objects/py/modstruct.o",
+    "bytes": 6188,
+    "sha256": "64ee4ebec6f6f384ae57c7971b85cf1f6b19bd4caf496f0ffb36ccb1b480d110"
+  },
+  {
+    "path": "objects/py/modsys.o",
+    "bytes": 8576,
+    "sha256": "20955814a44c36e9db49f2213e031e72b6c3614153ff0a3545e4c695dce10542"
+  },
+  {
+    "path": "objects/py/moderrno.o",
+    "bytes": 3984,
+    "sha256": "0f26981b98fb986e21fab75db4ebc2b1f9d95d25e331169fa25fac039fe7c19f"
+  },
+  {
+    "path": "objects/py/modthread.o",
+    "bytes": 4200,
+    "sha256": "20c9a9e846b457c684a627951908746208965c2af1e2b6b18116271406c0d461"
+  },
+  {
+    "path": "objects/py/modweakref.o",
+    "bytes": 4104,
+    "sha256": "576474a09c25f054bb213c16ef2012a92739ea2136287141a53a7f1c327db5d9"
+  },
+  {
+    "path": "objects/py/vm.o",
+    "bytes": 59392,
+    "sha256": "bba8d18b9280324671302c34b9b37d7b6b2cc7971f9db8247d1c857c4484c111"
+  },
+  {
+    "path": "objects/py/bc.o",
+    "bytes": 16652,
+    "sha256": "59dac968864c801d92019133c804b687686632551f7cbb01542e1cfd59236158"
+  },
+  {
+    "path": "objects/py/showbc.o",
+    "bytes": 4200,
+    "sha256": "20c9a9e846b457c684a627951908746208965c2af1e2b6b18116271406c0d461"
+  },
+  {
+    "path": "objects/py/repl.o",
+    "bytes": 24060,
+    "sha256": "5a922f4c87b60be3ed4b8655bc0eb99024e039677a7a9181a3c91c4e3ac06bd7"
+  },
+  {
+    "path": "objects/py/smallint.o",
+    "bytes": 2196,
+    "sha256": "78f5a7362832e5b9cff648698aff3e6d4b313f4eecf926d120b67c972fb0f1c4"
+  },
+  {
+    "path": "objects/py/frozenmod.o",
+    "bytes": 6044,
+    "sha256": "9dc25aedfd97924dbb641650e57a4e1ad1066a0c2dad3d249b400bf7ef1e2b15"
+  },
+  {
+    "path": "objects/main.o",
+    "bytes": 10736,
+    "sha256": "9727b02113c34b0d315bcb33f082c4dad7918a94bab3831e7e02bc46ac67f081"
+  },
+  {
+    "path": "objects/uart_core.o",
+    "bytes": 1724,
+    "sha256": "48042c66439a4dcf42756f968aafe77de2de4bce81dc12f762d5eddb39e5518f"
+  },
+  {
+    "path": "objects/shared/libc/printf.o",
+    "bytes": 5940,
+    "sha256": "468c475948ebb5c7d95f2206c39996bd1db20964475c572ed5c0e59ee9f2ea23"
+  },
+  {
+    "path": "objects/shared/readline/readline.o",
+    "bytes": 24344,
+    "sha256": "ef781aaf319cd2710c1ccb2702f1c24d333f8165ef4a468a4253669f48713ddb"
+  },
+  {
+    "path": "objects/shared/runtime/pyexec.o",
+    "bytes": 19760,
+    "sha256": "cb62d7658ec241741f1256efc906b420ddb1de06a8c7de24c4a740d070e739fa"
+  },
+  {
+    "path": "objects/shared/runtime/stdout_helpers.o",
+    "bytes": 5024,
+    "sha256": "6123de8f310b7bd9bd47de4b4c2fce25aa644c9711567a006d13a9330bf264fa"
+  },
+  {
+    "path": "objects/startup-xhcc.o",
+    "bytes": 1796,
+    "sha256": "f38d4cdf6cf96ba0da578743ca1acd5ada475515a02bce6acd6ef0f9025e73c6"
+  },
+  {
+    "path": "objects/shared/libc/string0.o",
+    "bytes": 10468,
+    "sha256": "0e96496bffa6e9ddeeece82fa2efaeb017483d68bdaed4054e3a7ab453d6db85"
+  },
+  {
+    "path": "../../../runtime/_aeabi_ulcmp.o",
+    "bytes": 900,
+    "sha256": "48f82e8d41e364cd80c7dceabb34dbc4f8cbe6058e96720285d7ca14842359cf"
+  },
+  {
+    "path": "../../../runtime/_aeabi_uldivmod.o",
+    "bytes": 1212,
+    "sha256": "bd38896daeb05f5f954369759a9406b0d53667cf3abd23795bb6f00fe2c401e2"
+  },
+  {
+    "path": "../../../runtime/_muldi3.o",
+    "bytes": 908,
+    "sha256": "31483a1def1092ce62f6b935220860fb950df4bf0c4eb7c8a01315d003662b35"
+  },
+  {
+    "path": "../../../runtime/_aeabi_lcmp.o",
+    "bytes": 896,
+    "sha256": "d82df0bb0a3646fd113f07f63b63f2f794e0608da39378b934ed124ad5b63c95"
+  },
+  {
+    "path": "../../../runtime/_aeabi_ldivmod.o",
+    "bytes": 1372,
+    "sha256": "fc047c26e102b530eb620c65be3f13915cb17fa534629b523da2256018de359c"
+  },
+  {
+    "path": "../../../runtime/_ashldi3.o",
+    "bytes": 916,
+    "sha256": "f8b46bff1803f7cec0a5e6ff90d04cd16b946db947cf0728b9c909a191c96415"
+  },
+  {
+    "path": "../../../runtime/_dvmd_tls.o",
+    "bytes": 900,
+    "sha256": "67b6500f7aeefe033b5ffae43c1b60fff10b714b2b5cfee30173d0b880adee1a"
+  },
+  {
+    "path": "../../../runtime/_udivmoddi4.o",
+    "bytes": 1908,
+    "sha256": "67bc42ba411007bd73b9e80a3527460672ffe52528dd8ff403b2476638ae0f64"
+  }
+]
