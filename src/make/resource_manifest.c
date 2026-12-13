@@ -5,6 +5,7 @@
 #define _XOPEN_SOURCE 700
 #endif
 #include "xh_resource_manifest.h"
+#include "xh_progress.h"
 #include "xh_sha256.h"
 #include "flash_fs.h"
 #include <stdio.h>
@@ -55,7 +56,7 @@ typedef struct Budget { size_t live; Failure *failure; const char *path; } Budge
  * Bucket links are one-based; zero is empty, 8192 remains representable. */
 typedef struct Record { char *path; uint16_t next; unsigned char kind; } Record;
 typedef struct Progress {
-    unsigned every; size_t files_bytes;
+    unsigned every, interval; size_t files_bytes;
     clock_t start, stat_ticks, open_ticks, read_ticks, hash_ticks, dedup_ticks, dir_ticks;
     int clock_available;
 } Progress;
@@ -87,13 +88,20 @@ static double cpu_ms(clock_t t) { return 1000.0 * (double)t / CLOCKS_PER_SEC; }
 static void progress_init(Progress *p) {
     const char *s = getenv("XHCC_RESOURCE_PROGRESS"); unsigned n = 0;
     memset(p, 0, sizeof(*p));
-    if (!s || !*s) return;
+    if (!s) {
+        if (!xh_progress_enabled()) return;
+        n = xh_progress_number("XHCC_PROGRESS_EVERY", 16);
+    } else {
+    if (!*s) return;
     for (; *s; ++s) {
         unsigned d = (unsigned char)*s - '0';
         if (d > 9 || n > (UINT_MAX - d) / 10) return;
         n = n * 10 + d;
     }
+    }
     p->every = n;
+    p->interval = xh_progress_number("XHCC_PROGRESS_INTERVAL", 1048576);
+    if (p->interval < 65536) p->interval = 65536;
     if (n) { p->clock_available = 1; p->start = stamp(p); }
 }
 static void progress_report(Progress *p, size_t count, const char *path, const char *state, int saved_errno) {
@@ -107,6 +115,7 @@ static void progress_report(Progress *p, size_t count, const char *path, const c
             cpu_ms(elapsed), p->clock_available ? RM_CLOCK_KIND : "unavailable", cpu_ms(p->stat_ticks), cpu_ms(p->open_ticks),
             cpu_ms(p->read_ticks), cpu_ms(p->hash_ticks), cpu_ms(p->dedup_ticks),
             cpu_ms(p->dir_ticks), saved_errno);
+    fflush(stderr);
 }
 static uint32_t record_hash(unsigned char kind, const char *path) {
     uint32_t h = (2166136261u ^ kind) * 16777619u;
@@ -273,6 +282,7 @@ static int directory_close(Directory *dir) { return closedir(dir->handle); }
 static int file_hash(const char *path, char hex[65], Progress *p, Failure *d) {
     unsigned char block[4096], digest[32]; size_t n;
     FILE *f; XhSha256 ctx; int type, saved; clock_t t;
+    uint64_t reported = 0;
     t = stamp(p); type = kind_of(path, d, 1); ticks(&p->stat_ticks, t, p);
     if (type != 'F') { failure(d, "type", path, 0); return -1; }
     t = stamp(p); f = open_binary(path); saved = errno; ticks(&p->open_ticks, t, p);
@@ -284,6 +294,14 @@ static int file_hash(const char *path, char hex[65], Progress *p, Failure *d) {
         if (ferror(f)) failure(d, "read", path, saved);
         ticks(&p->read_ticks, t, p);
         p->files_bytes += n;
+        if (p->every && d->bytes_read - reported >= p->interval) {
+            fprintf(stderr, "progress: resources phase=hash reading bytes_read=%llu expected_bytes=",
+                    (unsigned long long)d->bytes_read);
+            if (d->expected_known) fprintf(stderr, "%llu", (unsigned long long)d->expected_bytes);
+            else fputs("unknown", stderr);
+            fputs(" path=", stderr); xh_progress_path(path); fputc('\n', stderr); fflush(stderr);
+            reported = d->bytes_read;
+        }
         if (d->operation || !n) break;
         t = stamp(p); xh_sha256_update(&ctx, block, n); ticks(&p->hash_ticks, t, p);
     }
@@ -539,12 +557,14 @@ int xh_resources_load(const char *manifest, XhResourceSet **out, char *error, si
     *out = NULL;
     if (!manifest || (!error && cap)) return fail(error, cap, why, NULL);
     progress_init(&progress);
+    if (progress.every) xh_progress_stage("resources", "preflight", "begin", manifest);
     if (cp_output || cp_input) {
         checkpoint = (Checkpoint *)take(&b, sizeof(*checkpoint));
         if (!checkpoint) { why = "allocation limit or failure"; goto done; }
         memset(checkpoint, 0, sizeof(*checkpoint)); checkpoint->output = cp_output; checkpoint->input = cp_input;
         if (cp_prepare(checkpoint, manifest, &detail)) { why = "invalid or unsafe checkpoint configuration"; goto done; }
     }
+    if (progress.every) xh_progress_stage("resources", "preflight", "end", manifest);
     f = open_binary(manifest);
     if (!f) { int saved = errno; failure(&detail, "open", manifest, saved); why = "cannot read manifest"; badpath = manifest; goto done; }
     records = (Record *)take(&b, RM_RECORDS * sizeof(*records) + RM_BUCKETS * sizeof(*buckets));
@@ -591,6 +611,11 @@ int xh_resources_load(const char *manifest, XhResourceSet **out, char *error, si
         records[count].kind = kind; records[count].next = buckets[bucket];
         buckets[bucket] = (uint16_t)(count + 1); ++count;
         badpath = records[count - 1].path;
+        if (progress.every && (count == 1 || (count - 1) % progress.every == 0)) {
+            fprintf(stderr, "progress: resources phase=hash begin record=%lu completed=%lu path=",
+                    (unsigned long)count, (unsigned long)completed);
+            xh_progress_path(path); fputc('\n', stderr); fflush(stderr);
+        }
         errno = 0; t = stamp(&progress);
         if (checkpoint) {
             if (kind != 'D' && cp_meta(path, &before, &detail) < 0) { why = "cannot stat resource for checkpoint"; goto done; }

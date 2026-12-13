@@ -17,6 +17,12 @@ typedef struct XhResourceSet XhResourceSet;
  * Same-kind duplicate paths, unknown records and malformed hashes fail closed.
  * Limits: 8192 records, 512 outputs, 512 directories, 8192 entries/directory,
  * 1 MiB manifest bytes and 1 MiB live requested heap (allocator metadata excluded).
+ * Unified XHCC_PROGRESS=1 enables preflight begin/end, sampled resource hash
+ * begin (before stat/open), byte-read progress and the completion diagnostics.
+ * XHCC_PROGRESS_EVERY=N samples resource starts (first and every N, default 16).
+ * XHCC_PROGRESS_INTERVAL=N sets byte interval (default 1048576, minimum 65536).
+ * Absent unified switch is quiet. Existing XHCC_RESOURCE_PROGRESS, when present,
+ * retains precedence, including explicit zero/invalid disabling resource logs.
  * Optional XHCC_RESOURCE_PROGRESS=N (positive decimal unsigned integer) emits
  * stderr diagnostics every N completed records and a final done/failed line.
  * Invalid/zero settings disable it. Counts cover verified records and file bytes

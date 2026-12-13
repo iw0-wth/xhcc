@@ -1,5 +1,6 @@
 /* Shared bounded ELF32 linker, independently implemented from ELF and psABIs. */
 #include "xh_elf_link.h"
+#include "xh_progress.h"
 #include "xh_elf_read.h"
 #include "xh_arm_elf_reloc.h"
 #include "xh_rv_elf_reloc.h"
@@ -52,10 +53,23 @@ typedef struct {
     Script *script;
 
     size_t used,limit,peak;
-    unsigned objects;
+    unsigned objects, progress_every;
     char *err; size_t errcap;
     unsigned total_symbols,total_sections;
 } Link;
+static void link_progress(Link *l,const char *phase,const char *state,const char *path,unsigned current,unsigned total) {
+    if(!l->progress_every)return;
+    fprintf(stderr,"progress: link phase=%s %s objects=%u/%u path=",phase,state,current,total);
+    xh_progress_path(path);fputc('\n',stderr);fflush(stderr);
+}
+static int progress_object(Link *l,unsigned i,unsigned n) {
+    return l->progress_every && (!i || (i+1u)%l->progress_every==0 || i+1u==n);
+}
+static void relocation_progress(Link *l,const char *path,unsigned object,unsigned n,unsigned section,uint32_t k,uint32_t total) {
+    if(!l->progress_every || !k || k%4096u)return;
+    fprintf(stderr,"progress: link phase=relocate reading object=%u/%u section=%u section_relocations=%lu/%lu path=",object,n,section,(unsigned long)k,(unsigned long)total);
+    xh_progress_path(path);fputc('\n',stderr);fflush(stderr);
+}
 static int fail(Link *l,const char *fmt,...) {
     va_list ap;
     if(l->err && l->errcap) { va_start(ap,fmt); vsnprintf(l->err,l->errcap,fmt,ap); va_end(ap); l->err[l->errcap-1]=0; }
@@ -581,6 +595,7 @@ static int link_report(XhElfTarget target,const XhLinkTarget *model,const char *
     uint32_t symtabidx,strtabidx,commonidx=0,flatlen=0,flatbase=0,headerbytes=116,phnum=2;unsigned char *image=NULL;size_t imagebytes=0;
     const char *entryname;FsSpool spool={0};
     memset(&l,0,sizeof(l));l.err=err;l.errcap=errcap;l.limit=XH_ELF_LINK_MAX_MEMORY;
+    if(xh_progress_enabled())l.progress_every=xh_progress_number("XHCC_PROGRESS_EVERY",16);
     if(report)memset(report,0,sizeof(*report));
     l.target=target==XH_ELF_TARGET_ARM?&arm_target:target==XH_ELF_TARGET_RISCV32?&rv_target:NULL;
     if(model){memset(&model_target,0,sizeof(model_target));model_target.id=(XhElfTarget)2;model_target.machine=model->machine;model_target.flags=model->flags;l.target=&model_target;l.model=model;}
@@ -604,8 +619,17 @@ static int link_report(XhElfTarget target,const XhLinkTarget *model,const char *
     }
     text=opt->text_addr?opt->text_addr:0x08000000u;data=opt->data_addr?opt->data_addr:0x20000000u;
     entryname=opt->entry_name?opt->entry_name:"_start";
-    for(i=0;i<n;i++){if(!inputs[i] || scan(&l,inputs[i],&l.obj[i]))goto done;l.objects++;}
+    link_progress(&l,"scan","begin",opt->output_path,0,n);
+    for(i=0;i<n;i++){
+        if(progress_object(&l,i,n))link_progress(&l,"scan","object-begin",inputs[i],i+1,n);
+        if(!inputs[i] || scan(&l,inputs[i],&l.obj[i]))goto done;l.objects++;
+        if(progress_object(&l,i,n))link_progress(&l,"scan","object-end",inputs[i],i+1,n);
+    }
+    link_progress(&l,"scan","end",opt->output_path,n,n);
+    link_progress(&l,"symbol-sort-resolve","begin",opt->output_path,n,n);
     if(globals(&l))goto done;
+    link_progress(&l,"symbol-sort-resolve","end",opt->output_path,n,n);
+    link_progress(&l,"layout-allocation","begin",opt->output_path,n,n);
     if(opt->script_path) {
         if(script_load(&l,opt->script_path) || script_layout(&l,n,&outsec,&commonidx))goto done;
         if(!opt->entry_name && l.script->ir.entry[0])entryname=l.script->ir.entry;
@@ -709,21 +733,25 @@ layout_ready:
         for(i=0;i<l.script->ir.section_count;i++){Group *g=&l.script->groups[i];if(g->off>stroff || g->filesz>stroff-g->off){fail(&l,"ELF group outside output image");goto done;}}
     }
     image=(unsigned char *)take(&l,imagebytes);if(!image)goto done;memset(image,0,imagebytes);
+    link_progress(&l,"layout-allocation","end",opt->output_path,n,n);
+    link_progress(&l,"relocate","begin",opt->output_path,0,n);
     /* Pass two: no retained reader pointer survives the corresponding free. */
     for(i=0;i<n;i++) {
         Obj *o=&l.obj[i];XhElfView v;unsigned char *p;int len;
+        if(progress_object(&l,i,n))link_progress(&l,"relocate","object-begin",inputs[i],i+1,n);
         p=load(&l,inputs[i],&len,&v);if(!p)goto done;
         if(len!=o->filelen || fingerprint(p,(size_t)len)!=o->fingerprint){fail(&l,"ELF input changed between passes");drop(&l,p,(size_t)len+1u);goto done;}
         for(j=1;j<o->ns;j++){Sec *s=&o->sec[j];XhElfSection in;if(!s->out || s->type==8u || !s->size)continue;xh_elf_section(&v,j,&in);memcpy(image+s->off,in.data,s->size);}
         for(j=1;j<o->ns;j++) {
             XhElfSection r;uint32_t k;xh_elf_section(&v,j,&r);
             if(r.type==XH_ELF_SHT_RELA) {
-                for(k=0;k<r.size/12u;k++){XhElfRela a;xh_elf_rela(&v,j,k,&a);if(model?model_reloc(&l,o,&r,&a,image):rv_reloc(&l,o,&v,j,&r,&a,image))goto object_bad;}
+                for(k=0;k<r.size/12u;k++){XhElfRela a;if(l.progress_every && !(k%4096u))relocation_progress(&l,inputs[i],i+1,n,j,k,r.size/12u);xh_elf_rela(&v,j,k,&a);if(model?model_reloc(&l,o,&r,&a,image):rv_reloc(&l,o,&v,j,&r,&a,image))goto object_bad;}
                 continue;
             }
             if(r.type!=9u)continue;
             for(k=0;k<r.size/8u;k++) {
                 XhElfRel rel;Sec *target=&o->sec[r.info];uint32_t value,place;unsigned thumb,weak;int64_t a;unsigned width;
+                if(l.progress_every && !(k%4096u))relocation_progress(&l,inputs[i],i+1,n,j,k,r.size/8u);
                 xh_elf_rel(&v,j,k,&rel);
                 /* Unknown relocation types are rejected even in ignored debug sections. */
                 if(rel.type!=2u && rel.type!=10u && rel.type!=30u && rel.type!=51u && rel.type!=47u && rel.type!=48u && rel.type!=42u){fail(&l,"unsupported ARM relocation %u",(unsigned)rel.type);goto object_bad;}
@@ -736,9 +764,12 @@ layout_ready:
                 if(plus(target->addr,rel.offset,&place) || xh_arm_elf_rel_decode(rel.type,image+target->off,target->size,rel.offset,&a,&width) || xh_arm_elf_rel_apply(rel.type,image+target->off,target->size,rel.offset,value,place,thumb)){fail(&l,"ARM relocation range/encoding error (type %u)",(unsigned)rel.type);goto object_bad;}
             }
         }
-        drop(&l,p,(size_t)len+1u);continue;
+        drop(&l,p,(size_t)len+1u);
+        if(progress_object(&l,i,n))link_progress(&l,"relocate","object-end",inputs[i],i+1,n);
+        continue;
 object_bad:drop(&l,p,(size_t)len+1u);goto done;
     }
+    link_progress(&l,"relocate","end",opt->output_path,n,n);
     if(l.target->id==XH_ELF_TARGET_ARM && validate_exidx(&l,n,image))goto done;
     if(l.script && opt->output_format==1u){total=flatlen;goto write_output;}
     /* ELF header and load segments. Segment alignment one is valid ELF and
@@ -747,7 +778,9 @@ object_bad:drop(&l,p,(size_t)len+1u);goto done;
     if(l.script){unsigned p=0;for(i=0;i<l.script->ir.section_count;i++)if(l.script->ir.sections[i].region!=XH_LD_NONE){Group *g=&l.script->groups[i];phdr(image+52u+p++*32u,g->off,g->addr,g->lma,g->filesz,g->size,g->flags);}}
     else {phdr(image+52,116,text,text,flashsize,flashsize,5);phdr(image+84,dataoff,data,lma,datasize,memsize,6);}
     if(l.script) {
+        link_progress(&l,"write","begin",opt->output_path,n,n);
         if(stream_metadata(&l,&spool,opt->output_path,image,stroff,strsize,symoff,shoff,total,outsec,nsym,locals,commonidx,common_addr,bssend))goto done;
+        link_progress(&l,"write","end",opt->output_path,n,n);
         result=0;goto done;
     }
     {
@@ -793,10 +826,13 @@ object_bad:drop(&l,p,(size_t)len+1u);goto done;
         total=flatlen;
     }
 write_output:
+    link_progress(&l,"write","begin",opt->output_path,n,n);
     if(fs_write_file(opt->output_path,image,(int)total)!=(int)total){fail(&l,"ELF output write failed: %s",fs_last_error());goto done;}
+    link_progress(&l,"write","end",opt->output_path,n,n);
     result=0;goto done;
 address_error:fail(&l,"ELF address/size/alignment overflow");
 done:
+    link_progress(&l,"link",result?"failed":"end",opt->output_path,l.objects,n);
     fs_spool_destroy(&spool);
     drop(&l,image,imagebytes);
     drop(&l,l.script,sizeof(Script));

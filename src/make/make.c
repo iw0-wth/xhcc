@@ -1242,7 +1242,7 @@ done:
 int xh_make_main(int argc,char **argv) {
     Make m;int i,rc=0,nt=0;char **targets=0,*file="Makefile",*manifest=0,*reuse=0,cwd[PATH_LIMIT];Mem *p;
     memset(&m,0,sizeof(m));
-    {const char *enabled=getenv("XHCC_MAKE_PROGRESS");m.progress=enabled&&!strcmp(enabled,"1");}
+    {const char *enabled=getenv("XHCC_MAKE_PROGRESS");if(!enabled)enabled=getenv("XHCC_PROGRESS");m.progress=enabled&&!strcmp(enabled,"1");}
     if(!getcwd(cwd,sizeof(cwd)))return progress_overall(&m,1);
     setvar(&m,"CC","arm-none-eabi-gcc",'=',0);
     if(variable(&m,"CC"))variable(&m,"CC")->is_default=1;

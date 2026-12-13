@@ -25,6 +25,7 @@
 #include "diag.h"
 #ifdef XHCC
 #include "symtab.h"
+#include "xh_progress.h"
 #include "xh_request.h"
 #include "xh_relocation.h"
 #include "xh_target_rules.h"
@@ -73,7 +74,25 @@ unsigned long arkcc_buf_addr(void)
 
 /* Checkpoints are explicit and allocation-free; keep the existing final arena
  * peak report in the driver unchanged. Labels must outlive compilation. */
+#ifdef XHCC
+static int progress_ast_active(void) {
+    int active = 0;
+#if ARKCC_FEATURE_MEMLINT
+    active |= g_config.enable_memlint;
+#endif
+#if ARKCC_FEATURE_ENUMCHECK
+    active |= g_config.enable_enumcheck;
+#endif
+#if ARKCC_FEATURE_UNUSEDRESULT
+    active |= g_config.enable_unused_result;
+#endif
+    return active;
+}
+#endif
 static void memory_phase_begin(const ArkOptions *opts, const char *phase) {
+#ifdef XHCC
+    if (xh_progress_enabled()) xh_progress_stage("compiler", phase, "begin", opts->input_path);
+#endif
     mem_pool_set_phase(phase);
 #ifdef XHCC
     if (opts->memory_report) mem_pool_report_phase();
@@ -81,7 +100,12 @@ static void memory_phase_begin(const ArkOptions *opts, const char *phase) {
     (void)opts;
 #endif
 }
-static void memory_phase_end(const ArkOptions *opts) {
+static void memory_phase_end(const ArkOptions *opts, const char *phase) {
+#ifdef XHCC
+    if (xh_progress_enabled()) xh_progress_stage("compiler", phase, "end", opts->input_path);
+#else
+    (void)phase;
+#endif
 #ifdef XHCC
     if (opts->memory_report) mem_pool_report_phase();
 #else
@@ -2380,7 +2404,7 @@ int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
      * parser must start from the default alignment no matter what the
      * preprocessor (or a previous translation unit) left behind. */
     type_pack_reset();
-    memory_phase_end(opts);
+    memory_phase_end(opts, "preprocess");
     memory_phase_begin(opts, "parse");
 #ifdef XHCC
     { int lex_rc=lexer_init_source(&lex, &stream->reader); if(lex_rc!=ARK_OK)return lex_rc; }
@@ -2388,7 +2412,7 @@ int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
     lexer_init(&lex, preprocessed);
 #endif
     ast = parse_program(&lex);
-    memory_phase_end(opts);
+    memory_phase_end(opts, "parse");
 #ifdef XHCC
     if (stream->reader.error < 0) {
         diag_tool(DIAG_SEV_ERROR, opts->input_path, "cannot read preprocessing temporary: %s",
@@ -2405,14 +2429,22 @@ int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
     if (diag_errors() > 0) return ARK_ERR_PARSE;
     memory_phase_begin(opts, "sema");
     sema_errs = sema_check(ast);
-    memory_phase_end(opts);
+    memory_phase_end(opts, "sema");
     if (sema_errs > 0) return ARK_ERR_SEMA;
     if (diag_errors() > 0) return ARK_ERR_SEMA;
     /* AST stage of the pass pipeline: the lint passes, in the order declared
      * in src/pipeline.c, each one running only when its own switch asked for
      * it.  They emit warnings only, so they cannot change the exit code or the
      * image; with the switches off (the default) not one instruction runs. */
+#ifdef XHCC
+    if (progress_ast_active())
+        memory_phase_begin(opts, "ast-lint");
+#endif
     pipeline_run_ast(ast);
+#ifdef XHCC
+    if (progress_ast_active())
+        memory_phase_end(opts, "ast-lint");
+#endif
 #ifdef XHCC
     if (stream->consume) return stream->consume(stream->consumer_context, ast);
     if(opts->syntax_only)return ARK_OK;
@@ -2427,7 +2459,7 @@ int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
          * arena-owned names and Types, so discard only the Symbol containers. */
         sym_release();
 #endif
-        memory_phase_end(opts);
+        memory_phase_end(opts, "IR");
         if (!ir) return ARK_ERR_IRGEN;
         if (g_irgen_errors > diag_before_irgen) {
             /* IR generation could not lower part of the program; the emitted
@@ -2471,7 +2503,7 @@ int ark_frontend_unit(const ArkOptions *opts, IrProgram *shared,
         if (lvl < g_config.opt_level) lvl = g_config.opt_level;
         memory_phase_begin(opts, "opt");
         pipeline_run_ir(ir, lvl, pipeline_profile());
-        memory_phase_end(opts);
+        memory_phase_end(opts, "opt");
     }
 
     if (out_ir) *out_ir = ir;
@@ -3890,7 +3922,7 @@ static int emit_program_inner(const ArkOptions *opts, IrProgram *ir, const ArkBa
         int diag_before_codegen = diag_errors();
         memory_phase_begin(opts, "emit");
         asm_len = be->emit_asm(ir, g_asm, ARK_ASM_BUF_SIZE);
-        memory_phase_end(opts);
+        memory_phase_end(opts, "emit");
         if (asm_len < 0) {
             /* Every backend returns -1 when the whole program does not
              * fit the buffer instead of handing back the prefix: a cut
@@ -3965,7 +3997,7 @@ static int emit_program_inner(const ArkOptions *opts, IrProgram *ir, const ArkBa
 #endif
             memory_phase_begin(opts, "assemble");
             code_len = be->assemble(g_asm, g_code, ARK_CODE_BUF_SIZE);
-            memory_phase_end(opts);
+            memory_phase_end(opts, "assemble");
             if (code_len < 0) {
                 diag_tool(DIAG_SEV_ERROR, opts->input_path, "assembly failed", 0,0,0,0,0,0);
                 return ARK_ERR_ASM;
@@ -3984,7 +4016,11 @@ static int emit_program_inner(const ArkOptions *opts, IrProgram *ir, const ArkBa
                 return ARK_ERR_IO;
             }
 #endif
-            return write_ark_obj(be, opts, asm_len, code_len, pdata, plen);
+            int rc;
+            memory_phase_begin(opts, "object");
+            rc = write_ark_obj(be, opts, asm_len, code_len, pdata, plen);
+            memory_phase_end(opts, "object");
+            return rc;
         }
     }
 
@@ -4052,7 +4088,7 @@ static int emit_program_inner(const ArkOptions *opts, IrProgram *ir, const ArkBa
 #endif
     memory_phase_begin(opts, "assemble");
     code_size = be->assemble(g_asm, g_code, ARK_CODE_BUF_SIZE);
-    memory_phase_end(opts);
+    memory_phase_end(opts, "assemble");
     if (code_size < 0) {
         diag_tool(DIAG_SEV_ERROR, "arkcc", "assembly failed", 0,0,0,0,0,0);
         return ARK_ERR_ASM;
