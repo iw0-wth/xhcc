@@ -10,7 +10,7 @@
 | nuttx-apps master 快照 | `f0dc662c0152028d2796beb6b8533be26cf079d2` |
 | 本地 WAMR 调用链 | `fd3c104`，2026-11-19 快照 |
 
-冻结部署使用 WAMR `WAMR-2.1.0` 对应的完整 commit `8f86b37616f4fe52367b6b0ab05bc869ec403058`（[tag API 来源](https://api.github.com/repos/bytecodealliance/wasm-micro-runtime/git/ref/tags/WAMR-2.1.0)），与上表历史本地调用链快照不同。配置写 commit，不写浮动 `main`。版本身份已核对，WAMR 该版本 NuttX WASI 文件适配仍须针对实际源码、构建与板端运行验证；原调用链审计不能自动迁移到锁定版本。当前本地 NuttX/apps 位于上述 commit 且工作区干净，但没有板级 `.config`，未声称 WAMR 编译或板端验收通过。配置片段和运行命令见 [冻结模板](../runtime/nuttx-13.1.1/README.md)。
+冻结部署使用 WAMR `WAMR-2.1.0` 对应的完整 commit `8f86b37616f4fe52367b6b0ab05bc869ec403058`（[tag API 来源](https://api.github.com/repos/bytecodealliance/wasm-micro-runtime/git/ref/tags/WAMR-2.1.0)），与上表历史调用链快照不同；配置写 commit，不写浮动 `main`。原审计时没有板级 `.config`，这是当时的审计范围。2026-12-16 用户已确认 MPY 实板资源校验、C 编译与内部 ELF/BIN 链接成功，见[实板总表](board-validation-results.md)。历史 API 审计不能自动认证另一版本或配置的全部文件语义；配置片段和运行命令见[冻结模板](../runtime/nuttx-13.1.1/README.md)。
 
 ## 配置与目录
 
@@ -77,4 +77,4 @@ iwasm --stack-size=131072 --dir=/mnt/sd \
 3. 核对实际 NuttX VFS 与文件系统源码及配置；若采用 `atomic-replace`，还需在该组合上验证覆盖失败语义，不能只验证成功路径。
 4. 记录真实 WAMR 版本、运行模式、预开放目录、栈设置和内存峰值。
 
-仓库的 [发布策略测试](../tests/test_output_policy.py) 使用 WASI 文件和模拟的破坏性 rename 检查两种发布 API，包含拒绝已有目标时 rename 调用为零的断言。这些测试验证适配器合同，不代表 NuttX/FAT 真机已经通过上述验收。
+仓库的 [发布策略测试](../tests/test_output_policy.py) 使用 WASI 文件和模拟的破坏性 rename 检查两种发布 API，包含拒绝已有目标时 rename 调用为零的断言。这些历史测试验证适配器合同；当前 MPY 板端构建成功及内存采样见[实板总表](board-validation-results.md)。逐故障注入和并发/掉电语义仍按上列具体项目分别验证，成功构建不自动覆盖所有故障组合。

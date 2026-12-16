@@ -322,7 +322,7 @@ Version 2 packages from the abandoned staged-module design are rejected with an 
 
 The Python program is a desktop reference host. A NuttX integration must supply WASI argv, environment, stdio and filesystem access required by the shared compiler, instantiate its selected shared module once, invoke the command entry, propagate failure and release the instance, linear memory, tables and runtime allocations after completion. Unsupported imports must fail with the module and import namespace/name rather than silent stubs. The desktop implementation delegates import diagnostics to Wasmtime and preserves its stderr and return status.
 
-These requirements do not establish completed NuttX hardware support or measured MCU RAM usage. The current shared-module design includes supported backend implementations in the common compiler; memory budgeting must measure that artifact and its runtime.
+The requirements above define the integration contract. Physical-board MPY resource validation, C compilation and internal ELF/BIN linking were confirmed by the user on 2026-12-16; current acceptance and scenario-specific RAM records are in the [board results](board-validation-results.en.md). The common compiler contains the selected supported backend implementations, and budgeting must account for its exact artifact and external runtime.
 
 ## Verification
 

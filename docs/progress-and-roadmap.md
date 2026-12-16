@@ -1,6 +1,8 @@
 # 曦和编译器：进度与后续任务
 
-此文是能力与验收清单，不是完成百分比。实际边界以实现、测试和各接口合同为准。
+此文是能力与验收清单，不是完成百分比。实际边界以实现、测试、用户实板验收记录和各接口合同为准。
+
+2026-12-16 用户已实板确认：MPY 资源校验、C 编译及内部 ELF/BIN 链接成功。EC600U 完整工程累计约 2～3 天，经过多次续编，不是单次精确计时基准测试。当前验收与分场景内存口径统一见[实板验证总表](board-validation-results.md)。宿主 Python 仍负责必要的资源预生成，板上由 xhccm 校验、编译和链接。
 
 ## 已落地并持续回归
 
@@ -29,16 +31,16 @@ arkcc 有 legacy 内置链接器；xhcc/xhccm 保留私有对象链接、部分�
 | --- | --- | --- |
 | P0 最高优先 | [第三方架构级引擎](third-party-engine-v1-plan.md) | 完成独立引擎合同、中立函数 IR、通用对象出口及受限引擎程序执行。最终以同一宿主 Wasm 仅增加外部包支持新 ISA 子集验收；源码 SDK 与配置模板均不能替代此条件 |
 | P1 | [PC make＋xhcc 工程回归](micropython-mcu-build-plan.md) | 新引擎通路接入后重新验证全对象、ELF/BIN、增量和 REPL。原仓库只读，实际操作仅在 SD 完整副本 |
-| 当前恢复优化 | 12 MiB PSRAM 内运行，尽量压至5～6 MiB | 旧4 MiB arena／7 MiB linear只验证xhccn固定MicroPython编译；完整xhccm make/内部链接另计共存堆。用户现恢复优化，先测4 MiB arena／10 MiB linear小档及固定缓冲复用；WAMR模块文件、执行栈、native任务栈和metadata另计，不能把linear或arena当总任务。保留[桌面预算档位](general-project-budgets.md) |
-| 当前推进 | xhccm 完整编译 MicroPython | 真实宿主producer生成49资源；[受检资源门](prepared-project-resources.md)后由xhccm实际编译140个ARM对象并与参考逐字节相同，不变输入增量0编译/329文件摘要与mtime不变。首编清单后补2头，22外部producer头仍仅宿主绑定。同一xhccm内部148输入ELF/BIN链接、自然Reset/六阶段REPL及零配方链接增量均通过；独立副本8项过期反例通过，真实再生后仅main.o重编且marker=17，再次零编译；可重复minimal准备入口已接入shadow producer/统一prepared发布，真实生成失败保留310资源文件与280对象依赖；新布局140编译及零变化增量通过。受检消费入口已绑定声明配置、有序flags、live模块/包/输入并通过140编译及拒绝反例；统一固件入口已实际完成prepare→140编译→内部148输入ELF/BIN→自然Reset/六阶段REPL，第二调用零编译/链接，运行库/脚本负例通过；配置模板与两次构建回归驱动已加入，实际594文件零操作回归及ELF/BIN独立核对通过；穷尽producer/负查找闭包、真实板端及更广profile仍未证明 |
+| 持续优化 | 已运行工程的总 RAM 与性能 | 最新工程主线为 3 MiB 编译内存池／7 MiB 线性内存，完整 xhccm 编译/内部链接与用户实板 MPY 验收已完成。5～6 MiB 总任务 RAM 仍是优化目标。BK7258 旧 8 MiB 版本的传统解释器和适配快速解释器分别有采样；EC600U 已有 7 MiB 版本数据，不可跨版本混用；各场景见[实板总表](board-validation-results.md)，通用档位见[工程预算](general-project-budgets.md) |
+| 已实板完成，持续回归 | xhccm 完整编译 MicroPython | 宿主生成器预生成 49 资源，受检资源门后完成 140 个 ARM 对象、两条 148 输入内部 ELF/BIN 链接；桌面新构建、零操作增量、源更新、过期资源拒绝、收据分代续编与有限 Reset/REPL 仿真已有独立记录。2026-12-16 用户确认实板资源校验→C 编译→内部 ELF/BIN 链接成功，EC600U 多次续编累计约 2～3 天。详见[受检资源合同](prepared-project-resources.md)与[实板总表](board-validation-results.md)；完整生成器输入闭包、未命中路径依赖及更广配置范围继续分别验证 |
 | 已验证，持续维护 | 原子输出、make 重复依赖和 RV32 系统指令外置 | 本批故障注入、GNU 行为对照、规则变体同 SHA 执行、完整回归及 SD 测试均通过；不代表完整 GNU make 或完整目标 ISA |
 | 已实现首版，继续扩展 | [ARM/RV32 共享标准 ELF 链接器](elf-linker-first-stage.md) | 显式对象、符号解析、受检脚本布局、ARM REL/RV32 RELA、ET_EXEC/binary 已接入；后续扩展目标/重定位/归档/运行库及脚本语法，各项单独验收 |
 | P1 | [未来 wasm 后端自举条件](wasm-bootstrap-plan.md) | 双 Python/无 Python 构建入口可用；补 wasm 输出引擎、WASI ABI、模块链接、编译自身源码所需语言/头文件与容量；目前不能自举 |
 | P1 | 继续全部后端政策外置 | 逐项移除目标政策分支，改善共享合同；允许标准序列化、通用遍历与有界算法留在共享 C 机制中；规则变更确实影响编码/执行 |
 | P2 | 扩展 ABI 类型与调用覆盖 | 为每种布局增加源认证、caller/callee 双向混编、寄存器不足回退、返回/变参及内存边界测试；拒绝未实现形状 |
 | P2 | 补 make 的实用兼容与完整工程工作流 | GNU 对照、真实多源增量构建、参数优先级、失败处理；环境/export、递归与并行、shell 和链接支持各自显式规划 |
-| P2 | RTOS harness/NuttX/WAMR 真机集成 | 验证 WASI 文件系统与导入、SD 路径、运行时配置、取消/错误回传及任务重入边界 |
-| P2 | 测量与优化完整 MCU RAM | 统计线性内存之外的 Wasm 运行时、解释器/编译元数据、宿主栈和 WASI 开销；不能用 arena 峰值或 Wasm 文件大小代替总任务 RAM |
+| 持续扩展 | RTOS harness/NuttX/WAMR 集成 | 已有用户实板 MPY 校验、编译和链接验收；继续扩展板型、运行时配置、取消/错误回传及任务重入边界 |
+| 持续 | 测量与优化完整 MCU RAM | 已有分场景板端采样，见[实板总表](board-validation-results.md)；继续补充不同任务的完整峰值，区分运行时、宿主栈和 WASI 开销；arena 峰值、阶段采样和 Wasm 文件大小各自保留口径 |
 | 持续 | 文档、双语 README、移植 skill、版本发布 | 文档不扩大能力声明；验证过的同一提交同步两个远端，产物与 SD 清单一致 |
 
 ## 每批变更的交付顺序

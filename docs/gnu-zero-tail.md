@@ -1,5 +1,7 @@
 # GNU zero-length struct tails
 
+The experiments, failures and budget numbers below retain their historical scope. The user confirmed successful MPY resource validation, C compilation and internal ELF/BIN linking on physical hardware on 2026-12-16; see the current [board validation results](board-validation-results.en.md). Required Python producers run during host preparation.
+
 The C frontend supports a limited GNU extension needed by trailing `state[0]`
 fields in MicroPython's `py/bc.h`:
 

@@ -2,7 +2,7 @@
 
 > 目标：把项目冻结到 `nuttx-13.1.1` 对应提交，并明确 xhcc 在这个基线上必须做什么、哪些问题不能忽略。
 >
-> 当前状态更新：本文保留原始问题分析、代码片段和历史预算，供追溯；第 3 节所述“默认策略/测试缺口/旧文档”是修复前的问题记录，不能当作当前源码状态。冻结构建现定义 `XH_NUTTX_13_1_1`，默认 no-replace 并拒绝 atomic-replace；发布注释、两份文档和破坏性 rename 回归已修正。配置片段已提供，但没有板级 `.config`，WAMR 实际构建和板端验收仍未完成。下方勾选只代表已完成的具体事项，不代表整体验收。
+> 当前状态更新：2026-12-16 用户已确认 MPY 实板资源校验、C 编译与内部 ELF/BIN 链接成功，见[实板总表](board-validation-results.md)。本文原始问题分析、代码片段、历史预算与勾选保留作冻结审计快照，不能当作当前“尚无板测”的结论。冻结构建现定义 `XH_NUTTX_13_1_1`，默认 no-replace 并拒绝 atomic-replace；发布注释、文档和破坏性 rename 回归已修正。逐板配置归档、故障注入和特殊文件系统语义仍需按具体项目记录，不由 MPY 成功自动扩大。
 
 ## 0. 冻结基线
 
@@ -27,7 +27,7 @@ nuttx_apps_commit=3c772ea35b9245972e18999828f7b533e6fc57cc
 wamr_commit=8f86b37616f4fe52367b6b0ab05bc869ec403058
 ```
 
-WAMR 的实际版本由 `CONFIG_INTERPRETERS_WAMR_VERSION` 决定；NuttX 构建会下载对应归档，**不能只记录 NuttX 而忽略 WAMR 版本**。冻结选择 `WAMR-2.1.0` 的上述 commit（[GitHub tag API](https://api.github.com/repos/bytecodealliance/wasm-micro-runtime/git/ref/tags/WAMR-2.1.0) 已核对身份）。apps Makefile 支持 `archive/<40位commit>.zip` 及对应解压目录。已下载锁定 commit 的归档，SHA-256 为 `ad056a6b7e97409c874e9bf25cdea30f248cdc708ab80845942df849a8781521`。源码核对确认 NuttX 平台编入 libc-WASI/SSP，14 项核心文件 imports 均有注册和实现；rename 仍直接走原生 renameat，不增加失败保留保证。入口支持 `--stack-size`、`--dir`、`--map-dir` 与 `--env`，后三类各上限 8 项。身份与源码核对不等于编译/板测：WAMR 实际构建及板端运行仍待验证。
+WAMR 的实际版本由 `CONFIG_INTERPRETERS_WAMR_VERSION` 决定；NuttX 构建会下载对应归档，**不能只记录 NuttX 而忽略 WAMR 版本**。冻结选择 `WAMR-2.1.0` 的上述 commit（[GitHub tag API](https://api.github.com/repos/bytecodealliance/wasm-micro-runtime/git/ref/tags/WAMR-2.1.0) 已核对身份）。apps Makefile 支持 `archive/<40位commit>.zip` 及对应解压目录。已下载锁定 commit 的归档，SHA-256 为 `ad056a6b7e97409c874e9bf25cdea30f248cdc708ab80845942df849a8781521`。源码核对确认 NuttX 平台编入 libc-WASI/SSP，14 项核心文件 imports 均有注册和实现；rename 仍直接走原生 renameat，不增加失败保留保证。入口支持 `--stack-size`、`--dir`、`--map-dir` 与 `--env`，后三类各上限 8 项。以上身份与源码核对是历史审计；后续用户已完成实板 MPY 构建验收，当前结果见[实板总表](board-validation-results.md)，不以早期审计状态覆盖新结果。
 
 
 ---
@@ -224,11 +224,11 @@ NuttX `F_SETFL` 只真正处理 `O_NONBLOCK`/`O_APPEND`；`SYNC/DSYNC/RSYNC` 只
 
 ### 3.10 【构建/运行时】WAMR 版本、栈和内存
 
-**当前补充（以下原列表保留作历史预算）**：一般 general 构建默认 32 MiB 线性内存和 16 MiB arena；冻结推荐显式使用 `--runtime nuttx-13.1.1 --budget compact`，配置 4 MiB 线性内存、1 MiB arena。≥8 MiB 可用 RAM 只是 compact 的规划建议，未证明任何板或完整应用能运行。宿主任务栈 65536 和 Wasm 栈分别计量。可选 global pool 默认关闭；真实符号为 `CONFIG_INTERPRETERS_WAMR_GLOBAL_HEAP_POOL_SIZE`，单位 KiB，启用后必须覆盖模块、线性内存和运行时开销并实测。
+**当前补充（以下原列表保留作历史预算）**：一般 general 构建默认 32 MiB 线性内存和 16 MiB arena；冻结推荐显式使用 `--runtime nuttx-13.1.1 --budget compact`，配置 4 MiB 线性内存、1 MiB arena。≥8 MiB 可用 RAM 只是 compact 的规划建议，该建议本身不保证所有板或应用都能运行；已完成的板端任务见[实板总表](board-validation-results.md)。宿主任务栈 65536 和 Wasm 栈分别计量。可选 global pool 默认关闭；真实符号为 `CONFIG_INTERPRETERS_WAMR_GLOBAL_HEAP_POOL_SIZE`，单位 KiB，启用后必须覆盖模块、线性内存和运行时开销并实测。
 
 - `nuttx-apps` 的 `INTERPRETERS_WAMR_VERSION` 默认仍是 `WAMR-2.1.0`；Kconfig 说明 WASI 建议用 `main`。
 - `INTERPRETERS_WAMR_STACKSIZE` 默认 `8192`，xhcc 建议至少 `65536`，并实测。
-- xhcc 线性内存 4 MiB，加上模块/元数据/任务栈，整机建议至少 8 MiB 可用 RAM；官方尚未实测 NuttX/WAMR 完整内存。
+- xhcc 线性内存 4 MiB，加上模块/元数据/任务栈，整机建议至少 8 MiB 可用 RAM；此处为原审计时尚未实测的记录，后续用户实板采样见[实板总表](board-validation-results.md)。
 - 如果启用 `CONFIG_INTERPRETERS_WAMR_GLOBAL_HEAP_POOL`，池大小需覆盖 4 MiB 线性内存 + 模块 + 元数据，建议 ≥8 MiB。
 
 ---
@@ -249,13 +249,15 @@ NuttX `F_SETFL` 只真正处理 `O_NONBLOCK`/`O_APPEND`；`SYNC/DSYNC/RSYNC` 只
 
 ---
 
-## 5. 冻结 13.1.1 要做的清单
+## 5. 冻结 13.1.1 原清单（历史勾选快照）
+
+本节记录原审计时的具体配置/归档条目；未勾选不表示当前 MPY 尚未实板成功。用户 2026-12-16 实板验收已通过，见[实板总表](board-validation-results.md)。为保留历史，不从成功构建反推每个配置值或故障注入项目均已归档。
 
 ### 5.1 必须做（MUST）
 
 - [x] 提供 [配置片段](../runtime/nuttx-13.1.1/nuttx.config) 与 [运行模板](../runtime/nuttx-13.1.1/README.md)，逐项核对冻结 apps Kconfig 的符号名称。片段包含 CLASSIC=y、FAST/NONE=n、WASI、栈、FAT/LFN，且不包含不存在的 FILEPATH 配置。
 - [x] WAMR 源码身份固定为 `8f86b37616f4fe52367b6b0ab05bc869ec403058`，不是浮动 main。
-- [ ] 将片段合并至用户选定板的 `.config` 并核对最终值（当前没有 `.config`，以下“启用/实测”保持未完成）。
+- [ ] 将片段合并至用户选定板的 `.config` 并核对最终值（原审计时没有 `.config`，此项保留当时归档状态）。
 - [ ] 针对锁定 WAMR 源码验证所需 WASI 文件调用、实际编译及板端运行。
 
 - [x] 固定 `nuttx` 到 `4268617f28ad0ed7e900a081ea1b33c9347458b3`。
@@ -293,7 +295,7 @@ NuttX `F_SETFL` 只真正处理 `O_NONBLOCK`/`O_APPEND`；`SYNC/DSYNC/RSYNC` 只
 
   或使用 littlefs；但 13.1.1 上 littlefs 也不提供 VFS 层原子覆盖。
 
-- [x] 冻结 runtime 构建强制 no-replace，运行模板也显式传入（板上实际启动仍待第 7 节验收）：
+- [x] 冻结 runtime 构建强制 no-replace，运行模板也显式传入（原模板检查记录；当前板端构建成功见[实板总表](board-validation-results.md)）：
 
   ```sh
   --env=XHCC_OUTPUT_POLICY=no-replace
@@ -367,7 +369,7 @@ iwasm --stack-size=131072 --dir=/mnt/sd \
 
 ## 7. 验收清单
 
-**以下全部仍待目标板/模拟器验收；主机适配器测试通过不等于这些项目完成。** no-replace 的存在性检查加 rename 不是并发原子操作，要求全程独占输出命名空间；xhcc 不主动 unlink 不能阻止底层 VFS 删除目标。原子性取决于 VFS 与文件系统共同支持，flush/close 以及 SYNC/DSYNC/RSYNC 标志不保证落盘。
+**以下是逐部署场景的检查清单。用户已确认 MPY 实板校验、编译和内部链接成功；当前结果见[实板总表](board-validation-results.md)。原主机适配器故障测试与各板的故障注入范围分别记录。** no-replace 的存在性检查加 rename 不是并发原子操作，要求全程独占输出命名空间；xhcc 不主动 unlink 不能阻止底层 VFS 删除目标。原子性取决于 VFS 与文件系统共同支持，flush/close 以及 SYNC/DSYNC/RSYNC 标志不保证落盘。
 
 1. `--list-tools` 成功，确认包扫描和预打开目录。
 2. 编译小文件到新输出名成功。
@@ -395,4 +397,4 @@ iwasm --stack-size=131072 --dir=/mnt/sd \
   - 需要 `releases/13.2`（或 master）+ littlefs 等支持覆盖式 rename 的 FS；
   - FAT 仍不能保证，必须实测并接受回退路径。
 
-一句话：**13.1.1 的 API 齐全，但默认的 xhcc 输出策略仍是 13.2 的原子覆盖假设；冻结 13.1.1 的核心动作就是把它改成 `no-replace` + 版本化输出，并修正相关文档/测试。**
+当前冻结实现已采用 `no-replace` + 版本化输出，相关文档与破坏性 rename 回归已修正。13.1.1 的 API 齐全，但覆盖 rename 的限制仍成立；成功的实板 MPY 构建不改变这项文件系统语义边界。

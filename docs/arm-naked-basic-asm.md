@@ -1,5 +1,7 @@
 # ARM naked basic-asm contract
 
+The experiments, failures and budget numbers below retain their historical scope. The user confirmed successful MPY resource validation, C compilation and internal ELF/BIN linking on physical hardware on 2026-12-16; see the current [board validation results](board-validation-results.en.md). Required Python producers run during host preparation.
+
 A naked ARM function has no compiler-generated frame. Its basic assembly owns
 entry registers and stack handling. The compiler must therefore not emit its
 ordinary parameter homing stores for such a certified function: an instruction
@@ -58,6 +60,6 @@ variables. The unsigned literal-return case retains its optional TRUNC chain.
 
 Host attempt 11 passed the fresh real NLR object gate: `nlr_push` now starts
 with bytes `c460` (the intended store of r4), without the old r6-based parameter
-homing store; the seven startup symbol references also remain present. A fresh
-firmware REPL run is still a separate pending gate, and no REPL success is
-claimed here. No additional naked C features or RAM changes are part of this fix.
+homing store; the seven startup symbol references also remain present. At that
+checkpoint the fresh firmware REPL run was a separate pending gate; later
+Reset/REPL simulation passed, as recorded in the [engineering history](micropython-mcu-build-plan.md). No additional naked C features or RAM changes are part of this fix.

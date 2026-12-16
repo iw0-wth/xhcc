@@ -1,5 +1,7 @@
 # ARM output-buffer memory behavior
 
+The experiments, failures and budget numbers below retain their historical scope. The user confirmed successful MPY resource validation, C compilation and internal ELF/BIN linking on physical hardware on 2026-12-16; see the current [board validation results](board-validation-results.en.md). Required Python producers run during host preparation.
+
 The ARM Thumb-2 emitter now writes its main assembly text directly into the
 caller-provided output buffer. Previously, the main `AsmBuffer` allocated an
 arena buffer starting at 4096 bytes and grew it geometrically; `arm_emit` then

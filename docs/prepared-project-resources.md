@@ -1,10 +1,10 @@
 # Prepared project resources
 
-Status: generic host fingerprinting and xhccm verification of prepositioned resources are implemented. A real MicroPython preparation and 140-object xhccm build with unchanged incremental verification has completed; the subsequent explicit internal firmware link and emulated runtime probes also passed. A repeatable declared-profile shadow preparation entry and whole prepared-directory publication have now been tested with real producers, compilation and producer failure. Complete producer input/profile closure remains outside this evidence. Fine RAM optimization remains paused; application budgets follow [general project budgets](general-project-budgets.md).
+Status: generic host fingerprinting and xhccm verification of prepositioned resources are implemented. The declared MicroPython profile has completed host preparation, actual 140-object xhccm compilation, internal ELF/BIN linking, unchanged incremental verification and emulated runtime probes. On 2026-12-16 the user confirmed successful MPY resource validation, C compilation and internal ELF/BIN linking on physical hardware. The EC600U project took roughly 2–3 days cumulatively across multiple resumed builds, rather than one precisely timed benchmark. See the authoritative [board validation results](board-validation-results.en.md) for current acceptance and scenario-specific memory measurements. Required Python producers still run during host preparation; xhccm validates, compiles and links on the board. A repeatable shadow preparation entry and whole prepared-directory publication have been tested with real producers, compilation and producer failure. Exhaustive producer input/profile closure remains a separate boundary; application budgets follow [general project budgets](general-project-budgets.md).
 
 ## Separation of responsibilities
 
-The immediate usable target is **host preparation using the original Python producers → input/profile-bound resource bundle → xhccm validation and actual compilation/linking**. This must not be described as xhccm running Python or natively reproducing every upstream generation recipe. Replacing Python with native generators is a separate future implementation and would require producer-output comparisons.
+The validated workflow is **host preparation using the original Python producers → input/profile-bound resource bundle → xhccm validation and actual compilation/linking**. This must not be described as xhccm running Python or natively reproducing every upstream generation recipe. Replacing Python with native generators is a separate future implementation and would require producer-output comparisons.
 
 The current MCU-only SD profile disables frozen modules and compression explicitly; the upstream/default profile remains distinct. A bundle for this profile cannot be used to claim frozen-bytecode or general MicroPython configuration support.
 
@@ -126,13 +126,15 @@ Checks must reject missing, modified and added relevant inputs, stale flags or s
 
 Only individually declared, fully verified resource targets may be treated as already satisfied. FORCE, generated dependencies and parent update state need explicit semantics; there must be no blanket skip of all generators or shell recipes. The design must also account for the current parser's rejection of duplicate explicit recipes, rather than assuming GNU recipe replacement works.
 
-The compiler's existing FNV request fingerprint is not SHA-256. This implementation adds an independent C99 incremental SHA-256 module under the project MIT license. Native and WASI tests each cover 203 vectors/segmentations, including standard vectors, padding boundaries and one million `a` bytes against Python hashlib. The C verifier streams files through this implementation; host hashing alone is not used as evidence of application-side verification. This remains a staleness mechanism, not manifest authenticity or a demonstrated MCU runtime deployment.
+The compiler's existing FNV request fingerprint is not SHA-256. This implementation adds an independent C99 incremental SHA-256 module under the project MIT license. Native and WASI tests each cover 203 vectors/segmentations, including standard vectors, padding boundaries and one million `a` bytes against Python hashlib. The C verifier streams files through this implementation; host hashing alone is not used as evidence of application-side verification. This remains a staleness mechanism, not manifest authenticity. These historical native/WASI SHA tests are distinct from the subsequent user-confirmed MCU resource validation and MPY build in the [board results](board-validation-results.en.md).
 
 ## Compilation recipe adaptation
 
 The original `compile_c` uses a shell failure branch and cp/sed/rm dependency postprocessing. An explicit SD build profile can override that macro after original includes, call xhcc directly and request `-MD -MP -MF file.P`. Automatic-variable suffix references now support `$(@:.o=.P)`, and production tests check real ELF and dependency outputs. This does not claim the driver's dependency text is byte-identical to upstream sed output; removed-header, escaping and incremental behavior require their own tests. Unadapted shell operators must continue to fail during actual execution.
 
-## Completion gates
+## Completion gates and recorded acceptance
+
+The declared-profile host gates below have passed, as documented in the following historical runs. The user also confirmed physical-board resource validation, compilation and internal ELF/BIN linking on 2026-12-16; see [board results](board-validation-results.en.md). Each future profile still needs its own checks.
 
 1. Run the real host producers and construct the source/profile-bound bundle.
 2. Implement import/verification and stale-resource negative tests.

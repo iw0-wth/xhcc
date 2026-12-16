@@ -1,5 +1,7 @@
 # ARM extern symbol lookup and cache capacity
 
+The experiments, failures and budget numbers below retain their historical scope. The user confirmed successful MPY resource validation, C compilation and internal ELF/BIN linking on physical hardware on 2026-12-16; see the current [board validation results](board-validation-results.en.md). Required Python producers run during host preparation.
+
 The ARM backend's fixed extern table is an optional fast path, not a complete
 record of a translation unit's declarations. Reaching its capacity must not
 turn a valid late-declared symbol into address zero.

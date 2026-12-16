@@ -1,5 +1,7 @@
 # Linker script load addresses and ignored metadata declarations
 
+The experiments, failures and budget numbers below retain their historical scope. The user confirmed successful MPY resource validation, C compilation and internal ELF/BIN linking on physical hardware on 2026-12-16; see the current [board validation results](board-validation-results.en.md). Required Python producers run during host preparation.
+
 The bounded linker-script subset supports an explicit load address in an output
 section header:
 

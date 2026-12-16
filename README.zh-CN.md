@@ -6,7 +6,7 @@
 
 > 可在 MCU 上运行的跨 OS 模块化编译器集合：多后端交叉编译生成可烧录固件，兼容 make/gcc 语法并接入 make/CC，开发态可由 RTOS harness 调用，通过复制目录添加后端。
 
-曦和编译器（`xhcc`）当前以 WASI Preview1 command 运行，具备外部目标包、有界 make/GCC 兼容接口和共享 ARM/RV32 标准 ELF 链接器，已验证桌面执行、SD 部署及 BK7258（NuttX 13.1.1 / WAMR）上的 demo 资源校验、编译与链接全流程。MPY 已有分段实板验证，完整工程的连续实板验收仍在推进；NuttX/WAMR 总任务内存仍需独立测量。复制包目录可扩展已有引擎，任意新 ISA 仍可能需要开发引擎。
+曦和编译器（`xhcc`）以 WASI Preview1 应用运行，具备外部目标包、有界 make/GCC 兼容接口和共享 ARM/RV32 标准 ELF 链接器。**MPY 已在实板成功完成资源校验、C 编译和内部 ELF/BIN 链接**；BK7258（NuttX 13.1.1 / WAMR）多源演示工程全流程也已完成。EC600U 已有 7 MiB 版本实测，BK7258 旧 8 MiB 版本数据单独记录，详见[实板结果与内存记录](docs/board-validation-results.md)。复制包目录可扩展已有引擎，任意新 ISA 仍可能需要开发引擎。
 
 运行入口、参数映射、前端/IR/后端、外部 engine VM、包协议及 make 调度的完整说明见[架构与运行逻辑](docs/xhcc-architecture-and-runtime.zh-CN.md)。
 
@@ -33,7 +33,7 @@ python tools/build.py --runtime nuttx-13.1.1 --budget general --profile expanded
 
 将此模块与匹配的 `packages/`、可写临时目录和工程资源一起部署到 SD；WAMR 需启用 WASI，并为解释器栈、字节码、WASI/文件系统与 NuttX 任务另留 RAM。**7 MiB 是编译器的线性内存预算，不是包含 RTOS/WAMR 的板端总 RAM。** NuttX 档强制 no-replace，每次需要重建的输出应使用空的新代次；不要用 `-B` 覆盖旧产物。
 
-该预算已通过宿主真实 MPY 140 对象及两条 148 输入内部链接；恢复测试先完成 32 个对象，再仅编剩余 108 个并链接，全复用时则零编译、仍重新双链接。BK7258 上已有 demo 全流程和 MPY 分段执行证据；完整 MPY 一次连续实板全流程仍未完成，详见[实板进展](#bk7258-实板进展与-mpy-边界)。
+该预算已通过宿主真实 MPY 140 对象及两条 148 输入内部链接；恢复测试先完成 32 个对象，再仅编剩余 108 个并链接，全复用时零编译、仍重新双链接。MCU 上的 MPY 资源校验、编译和链接现已成功完成；EC600U 的 7 MiB 版本实测数据与 BK7258 的旧 8 MiB 数据分别列于[实板结果与内存记录](docs/board-validation-results.md)。
 
 ## 构建与快速使用
 
@@ -93,7 +93,7 @@ make -f xhcc-host.mk -f Makefile CC='$(XHCC_CC)' LD='$(XHCC_LD)' PYTHON=python3
 
 上述引号适用于 POSIX shell（含 MSYS2 Bash）。`--dir=.` 预开放当前项目目录，其他源码树需要显式挂载。主机 Python 执行原项目的生成器，GNU make 与 Wasm 命令之间不需要 Python 桥接；[Python 适配器](tools/xhcc.py) 仍可选用。可将 `XHCC_MODULE` 指向其他已构建模块，例如 expanded profile 的仅编译应用 `$(XHCC_ROOT)/build/wasm/dev/expanded/all/xhccn/xhccn.wasm`。若原项目的链接配方使用编译驱动，可配合含链接器的模块改用 `LD='$(XHCC_CC)'`。
 
-C 源文件先用 `-c` 生成 `.o`，再链接。原项目参数与链接配方必须落在受支持的 GCC/ELF 子集内，独立 `xhlinker` 不接受仅编译参数。归档/`-l` 和完整 GNU 链接脚本尚未实现，替换 `CC`/`LD` 不保证任意 make 项目都成功：已记录的 MCU-only MicroPython profile 在主机 make/Python 与扩大编译预算下生成固件并通过有限 Reset/REPL 仿真，但不代表任意 upstream 配置或真机通过；复杂翻译单元仍受编译器内存限制。
+C 源文件先用 `-c` 生成 `.o`，再链接。原项目参数与链接配方必须落在受支持的 GCC/ELF 子集内，独立 `xhlinker` 不接受仅编译参数。归档/`-l` 和完整 GNU 链接脚本尚未实现，替换 `CC`/`LD` 不保证任意 make 项目都成功。所记录的 MCU-only MicroPython 配置已在主机及实板完成构建；其他上游配置仍受语言、ABI、运行库和内存范围约束。
 
 ## ARM/RV32 ELF 链接与镜像输出
 
@@ -166,13 +166,15 @@ make 子集支持 24 个文本/控制/诊断函数、变量与替换引用、`ov
 
 目前**没有 wasm32 输出后端，也未完成 Wasm 自举**，这些 Wasm 应用由宿主 Clang 构建，前端/sysroot/runtime 和内存工作仍待完成，见 [Wasm 后端与自举计划](docs/wasm-bootstrap-plan.md)。
 
-默认 XHCC 文件路径已将源文件/include 经有界预处理 sink 写入宿主/SD 文件系统 spool，再由窗口 lexer 读取。该路径启用后已通过四应用完整兼容回归，专项测试还覆盖超过 1 MiB 的主文件/include 尾部在 ARM/RV32 执行，以及超过 1 MiB 的预处理输出。该路径需要可写临时存储，token、宏和 asm span 仍有上限，AST/IR 内存仍随程序复杂度增长。大翻译单元与内置 make 已支撑所记录 MCU-only MicroPython profile 的宿主完整构建、内部链接、收据分代续编和有限 Reset/REPL 仿真；实板证据及主机预准备边界见下节。后续继续优化 RAM、资源访问与恢复流程，推进实板完整工程验收；这些结果不代表任意上游配置均受支持。见 [流式前端与原始 Makefile 验收计划](docs/streaming-frontend-plan.md)。
+默认 XHCC 文件路径已将源文件/include 经有界预处理 sink 写入宿主/SD 文件系统 spool，再由窗口 lexer 读取。该路径启用后已通过四应用完整兼容回归，专项测试还覆盖超过 1 MiB 的主文件/include 尾部在 ARM/RV32 执行，以及超过 1 MiB 的预处理输出。该路径需要可写临时存储，token、宏和 asm span 仍有上限，AST/IR 内存仍随程序复杂度增长。大翻译单元与内置 make 已支撑所记录 MCU-only MicroPython profile 的宿主完整构建、内部链接、收据分代续编和有限 Reset/REPL 仿真；实板证据及主机预准备边界见下节。MPY 实板校验、编译与链接已完成，后续继续优化 RAM、资源访问与恢复效率；这些结果不代表任意上游配置均受支持。见 [流式前端与原始 Makefile 验收计划](docs/streaming-frontend-plan.md)。
 
-## BK7258 实板进展与 MPY 边界
+## 实板结果与 MPY 预准备
 
 在 BK7258 上运行的 NuttX 13.1.1 / WAMR 已完成多 C 文件 demo 的**资源校验 → 实际编译 → 内部链接 ELF/BIN → 产物验证**。板上生成的对象和固件已导出核对，覆盖跨文件调用、头文件及 const/data/BSS，ELF 入口和装载镜像与 BIN 的一致性通过验证。这已是实际 MCU 执行证据，超出了桌面 SD 模拟。
 
-MicroPython（MPY）已分阶段运行验证，当前证据基本支持 XHCC 在 BK7258 上处理大工程的编译与链接能力。**尚未完成一次从资源门到最终固件的连续实板全流程**：校验和编译耗时较长，SPI 读 SD 的稳定性及文件系统/OS 路径访问突发故障中断了多次长任务；这些已定位或观测到的失败位于存储/OS 访问链路，相关运行中未发现 C 编译诊断错误，但这不构成对所有失败根因、完整工程或任意配置的无条件保证。短期内尚无完整实板全量复测结果，分段结果与宿主完整构建也不冒充该验收。
+**MicroPython（MPY）已在实板成功完成资源校验、编译和链接，维护者已亲自测试确认。** EC600U 的构建通过多次续编完成，累计约 2～3 天，无法精确拆分为单次连续运行耗时。早期 SPI 读卡、文件系统和操作系统访问故障是历史过程，不再作为“板上大工程编译仍未实现”的当前结论。
+
+标准 WAMR 的典型整体占用约为 8～9 MiB 量级，具体统计范围和版本见[实板内存表](docs/board-validation-results.md)。BK7258 的旧 8 MiB 传统解释器记录为 PSRAM 已用 9,740,240 B（约 9.29 MiB），同一快照合并堆约 9.51 MiB；优化过 SHA 的非标准快速 WAMR 约 11 MB，**同样是旧 8 MiB 版本**。EC600U 的 **7 MiB 版本**三源工程完成阶段采样为 8.54 MiB；独立 `--help` 的 USER heap 高水位为 8.77 MiB，二者不得混作同一场景。
 
 MPY 的构建依赖主机 Python 生成必要文件；当前工作流先在主机运行原项目 Python 生成器，再把所需预准备资源部署到 SD。**C 编译与链接确实由 XHCC 执行**，不是主机参考对象替代；纯链接阶段包则会明确标注其对象由主机上的 XHCC 生成。未来考虑嵌入 MicroPython 内核供内置 make 调用，以运行不太复杂的 Python 构建脚本；这是规划，当前尚未内置 Python 解释器，也不承诺兼容全部 CPython 脚本。
 

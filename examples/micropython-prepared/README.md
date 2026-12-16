@@ -9,8 +9,11 @@ extract GNU runtime objects or publish firmware.
 
 Read [the prepared-resource contract and recorded validation](../../docs/prepared-project-resources.md)
 for the supported profile and evidence boundaries. That record describes a real
-49-resource, 140-compiled-object plus eight-runtime-object build. These short
-examples do not reproduce that complete configuration or its input closure.
+49-resource, 140-compiled-object plus eight-runtime-object build. The user directly
+confirmed successful MicroPython compilation and linking on physical hardware on
+2026-12-16; see [board validation results](../../docs/board-validation-results.en.md)
+for the board scenarios and measurement boundaries. These short examples do not
+reproduce that complete configuration or its input closure.
 
 ## Files and path conventions
 
@@ -189,4 +192,6 @@ reports. This regression does not perform emulator or hardware probes.
 These templates stop at a documented bootstrap. A complete, audited generated
 configuration and real run of that configuration are still required for a new
 workspace. Existing recorded builds do not validate your replacements, a
-complete upstream dependency closure, all MicroPython ports or physical hardware.
+complete upstream dependency closure, all MicroPython ports or every hardware
+configuration. The confirmed project board results remain recorded separately in
+[board validation results](../../docs/board-validation-results.en.md).

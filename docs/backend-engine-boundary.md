@@ -82,5 +82,5 @@ lowering 分支、目标 runtime 语义、位散布和 relocation 公式属于�
 
 先补缺失的目标决策记录和覆盖测试，明确每个 schema 能表达的形状，再判断
 是否需要通用 instruction grammar、ABI 分类和对象合同。扩大 schema 时保持
-有界执行、失败可诊断和约 4 MiB RAM 目标。当前不能承诺任意新 ISA 包即插即用，
+有界执行与失败可诊断；按[工程预算](general-project-budgets.md)选择内存档位，实际板端任务见[实板总表](board-validation-results.md)。当前不能承诺任意新 ISA 包即插即用，
 也不应为追求这一说法无限迁移共享 ELF/C 前端算法。

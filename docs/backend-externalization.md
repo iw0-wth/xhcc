@@ -35,4 +35,4 @@ ARM优化器、复杂IR/ABI/数据布局选择、少量位置/布局计算、剩
 
 运行tools/test.py。规则变体保持compiler SHA256不变，实际编译/链接/执行：ARM与x86操作加改减、ARM MOVW散布、x86 REX/REP/opcode、C生成程序原样交GNU ARM编译执行。坏版本、缺rule、占位/范围/对齐/容量错误须失败且不产有效对象。
 
-约4MiB为任务RAM目标，当前linear memory cap4MiB；解释器字节码/元数据/宿主栈额外占用未在NuttX/WAMR证明，包文件大小不等于驻留RAM。
+4 MiB 是 compact 的线性内存配置，通用默认 general 为 32 MiB，已通过的完整 MPY xhccm 主线为 7 MiB 线性内存／3 MiB 编译内存池。2026-12-16 用户已确认实板资源校验、C 编译与内部 ELF/BIN 链接成功，见[实板总表](board-validation-results.md)。解释器、元数据、宿主栈与系统开销按场景另计；包文件大小不等于驻留 RAM。

@@ -24,9 +24,9 @@ python tools/build.py --budget large --app all-apps
 
 ## 已测量依据
 
-当前 MCU-only MicroPython profile 已经用 4 MiB arena、7 MiB linear、1 MiB ASM、256 KiB CODE 完成 140 对象、148 输入固件、Reset 和有限 REPL 仿真。最大 arena 为 3988368 字节；实际 ASM producer 需求（含 NUL）628947 字节，最大 CODE 81190 字节。该配置是这份输入、flags 和资源集合的通过档位，不是一般项目最大需求。
+历史 MicroPython MCU 专用编译器档位为 4 MiB 编译内存池、7 MiB 线性内存、1 MiB ASM、256 KiB CODE，已完成 140 对象、148 输入固件、Reset 和有限 REPL 仿真；当时最大 arena 为 3988368 字节、汇编文本生成需求（含 NUL）628947 字节、最大 CODE 81190 字节。后续完整 xhccm 主线已降到 3 MiB 编译内存池／7 MiB 线性内存，全部 140 个翻译单元的编译内存池最高用量为 2812752 字节，并完成两条 148 输入内部链接及收据续编。2026-12-16 用户已确认 MPY 实板资源校验、C 编译和内部 ELF/BIN 链接成功，见[实板总表](board-validation-results.md)。这些都是指定输入、编译选项和资源集合的通过档位，不是一般项目最大需求。
 
-通用默认 arena 16 MiB 约为上述最大实测的 4.2 倍，ASM/CODE 也保留明显余量。选择 32 MiB 是面向桌面/较大宿主的容量规划，不是已证明 MCU 只需 32 MiB 总 RAM；Wasm 引擎、WASI、宿主栈与文件缓存均另计。详细实测与限制见[资源预算](resource-budget.md)。
+通用默认 arena 16 MiB 约为上述历史 3988368 字节实测的 4.2 倍，ASM/CODE 也保留明显余量。选择 32 MiB 是面向桌面/较大宿主的容量规划，不是已证明 MCU 只需 32 MiB 总 RAM；Wasm 引擎、WASI、宿主栈与文件缓存均另计。详细实测与限制见[资源预算](resource-budget.md)。
 
 ## 按最难 TU 估算
 
@@ -41,4 +41,4 @@ python tools/build.py --budget large --app all-apps
 
 arena 主要由 AST、Type/字段/参数、宏和名字、保留 IR、初始化器及对象 metadata 决定。文本输入通过 spool/窗口传输，不应把全部源/头文件字节都计成同时驻留 RAM。当前仍有 PP 单元长度、宏参数数、IR builder、递归栈等独立限制；只增大线性内存不能解除这些限制。
 
-make 图和链接按照整个工程规模增长。约一万个带字符串/配方的普通显式目标可能需要 3.3–4.3 MiB 请求 heap（布局推算，未实测），因此 general 的 2 MiB make 图并不承诺支持任意万目标工程。TEXT、WORDS、依赖深度与 GNU make 兼容性仍是独立功能边界，后续以 MicroPython 原 Makefile 验收。
+make 图和链接按照整个工程规模增长。约一万个带字符串/配方的普通显式目标可能需要 3.3–4.3 MiB 请求 heap（布局推算，未实测），因此 general 的 2 MiB make 图并不承诺支持任意万目标工程。TEXT、WORDS、依赖深度与 GNU make 兼容性仍是独立功能边界，已验收的 MicroPython 声明配置不能替代任意原始 Makefile 的兼容性验证。实板总量按版本与任务分别报告：BK7258 旧 8 MiB 版本的传统解释器／适配快速解释器数据不能套到 7 MiB 版本；EC600U 已有 7 MiB 版本实测，见[实板总表](board-validation-results.md)。

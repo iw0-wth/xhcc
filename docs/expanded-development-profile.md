@@ -1,5 +1,7 @@
 # Isolated expanded development budgets
 
+The experiments, failures and budget numbers below retain their historical scope. The user confirmed successful MPY resource validation, C compilation and internal ELF/BIN linking on physical hardware on 2026-12-16; see the current [board validation results](board-validation-results.en.md). Required Python producers run during host preparation.
+
 Normal production builds now use the general budget (16 MiB arena, 32 MiB initial/maximum linear memory, 2 MiB ASM and 1 MiB code). The original 1 MiB arena / 4 MiB linear settings remain available through `--budget compact`; `--budget large` is an explicit higher-capacity option. See [project budget estimates](general-project-budgets.md). Custom development budgets remain isolated; none of these configured ceilings is a measured total task-RAM guarantee.
 
 ```

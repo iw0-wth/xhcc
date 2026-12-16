@@ -1,5 +1,7 @@
 # GNU 静态柔性尾成员初始化
 
+本文的专项实验、失败诊断和预算数值保留为当时检查点，不能作为当前 MPY 未成功的结论。2026-12-16 用户已实板确认：MPY 资源校验、C 编译及内部 ELF/BIN 链接成功。EC600U 完整工程累计约 2～3 天，经过多次续编，不是单次精确计时基准测试。当前验收与分场景内存口径统一见[实板验证总表](board-validation-results.md)。宿主 Python 仍负责必要的资源预生成，板上由 xhccm 校验、编译和链接。
+
 此扩展支持静态全局对象的初始化：顶层 `struct` 的最后一个字段可以是真正的柔性数组 `[]`，其初始化列表决定该对象的额外存储。它用于 GNU C 静态数据布局，保持声明类型的 nominal `sizeof`，不修改共享 `Type` 的数组长度或 struct 大小。
 
 ```c
@@ -40,4 +42,4 @@ ARM 全局存储分配、标准 ELF 和 GNU assembly listing 使用对象 extent
 
 forward extern 回归已追加到 ARM 生产用例。最小复现中，旧模块在 opaque typedef 后先 extern、再完成 struct 并定义对象时失败；extern 位于完整 struct 后则通过。相应 IR 合并修复在新 expanded 模块上的 ARM GNU oracle 回归已通过；完整测试共三项通过、无跳过。
 
-真实 MicroPython attempt-3 中 `parse.c` 已通过编译，而 `objint.c` 的 `mp_type_int` 仍报告地址初始化无法放入类型。attempt-4 的新模块仍有该错误。随后使用独立私有 IR probe（复用同一 build metadata 的 flags、其余对象与链接参数，不覆盖正式产物）检查真实翻译单元：`mp_obj_type_t` nominal size 20、全部字段和 `slots` 偏移 20 均正确；存储视图测量失败，是因为传入的 initializer 文本已有错误字段 `.slot_index_`，尾部还包含未正确展开的 `_MP_OBJ_TYPE_SLOT_TYPE_,make_new,...`，而不是 GNU 输出中的完整字段名和 cast 指针值。因此当前真实剩余失败指向预处理宏展开/拼接，不是缺少柔性存储布局或 forward extern 刷新。证据保留于 `build/flex-mpy-debug/result.log`；探针基于 expanded/all/xhccn 正式模块 SHA256 `e47f6d8f4a629756bde519e569a6a4311d9f0dd3da160d92418250534b3501e5`（920071 字节），配置为 4 MiB arena、16 MiB linear memory、128 KiB stack。forward extern 修复解决的是生产回归测试已捕获的独立真实缺陷，不是本次完整 MicroPython 翻译单元的最终阻塞原因。这里不宣称真实 `objint` 已经通过。原 MicroPython 源码及其宏保持只读，未为适配编译器修改。
+真实 MicroPython attempt-3 中 `parse.c` 已通过编译，而 `objint.c` 的 `mp_type_int` 仍报告地址初始化无法放入类型。attempt-4 的新模块仍有该错误。随后使用独立私有 IR probe（复用同一 build metadata 的 flags、其余对象与链接参数，不覆盖正式产物）检查真实翻译单元：`mp_obj_type_t` nominal size 20、全部字段和 `slots` 偏移 20 均正确；存储视图测量失败，是因为传入的 initializer 文本已有错误字段 `.slot_index_`，尾部还包含未正确展开的 `_MP_OBJ_TYPE_SLOT_TYPE_,make_new,...`，而不是 GNU 输出中的完整字段名和 cast 指针值。因此该 attempt 当时的真实剩余失败指向预处理宏展开/拼接，不是缺少柔性存储布局或 forward extern 刷新。证据保留于 `build/flex-mpy-debug/result.log`；探针基于 expanded/all/xhccn 正式模块 SHA256 `e47f6d8f4a629756bde519e569a6a4311d9f0dd3da160d92418250534b3501e5`（920071 字节），配置为 4 MiB 编译内存池、16 MiB linear memory、128 KiB stack。forward extern 修复解决的是生产回归测试已捕获的独立真实缺陷，不是本次完整 MicroPython 翻译单元的最终阻塞原因。这里不宣称真实 `objint` 已经通过。原 MicroPython 源码及其宏保持只读，未为适配编译器修改。

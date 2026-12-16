@@ -49,4 +49,4 @@ API2 阶段已执行独立标准对象闭环：真实 simple32 引擎与通用 w
 
 ## 后续顺序
 
-第三方引擎纵向通路和固定宿主验收完成后，重新验证 PC GNU make/Python/xhcc 的 MicroPython 固件及 REPL 基线。然后量化并优化到 5～6 MiB 编译任务 RAM 阶段目标，最后补 xhccm 大图/长列表与真实工程构建。
+第三方引擎纵向通路和固定宿主验收后，PC GNU make/Python/xhcc 的 MicroPython 固件与有限 REPL 基线已重新验证，xhccm 也已完成真实工程编译和内部 ELF/BIN 链接。2026-12-16 用户确认 MPY 实板资源校验→C 编译→内部 ELF/BIN 链接成功，见[实板总表](board-validation-results.md)。继续维护这些基线并扩展配置范围；5～6 MiB 总编译任务 RAM 仍是优化目标，不能用线性内存上限或编译内存池用量代替总任务测量。
